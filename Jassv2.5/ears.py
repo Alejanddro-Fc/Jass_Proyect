@@ -51,7 +51,7 @@ def escuchar(al_voz=None) -> str | None:
       centinela no se meta justo mientras hablas.
     """
     try:
-        import sounddevice as sd
+        from Tools import sounddevice as sd
     except ImportError:
         return None
 
@@ -77,7 +77,7 @@ def _grabar(al_voz=None, max_seg=None):
     max_seg=0/None => sin límite (solo corta por silencio). Calibra el umbral
     de voz con el ruido de fondo (se adapta a tu micrófono/ambiente).
     """
-    import sounddevice as sd
+    from Tools import sounddevice as sd
 
     def _aviso(v):
         if al_voz is not None:
@@ -152,7 +152,7 @@ def _grabar(al_voz=None, max_seg=None):
 def _reconocer(clip: np.ndarray) -> str | None:
     """Convierte el audio a texto usando SpeechRecognition + Google."""
     try:
-        import speech_recognition as sr
+        from Tools import speech_recognition as sr
     except ImportError:
         print("[oidos] Falta SpeechRecognition (pip install SpeechRecognition).")
         return None

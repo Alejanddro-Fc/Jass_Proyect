@@ -16,7 +16,7 @@ import funct as funciones
 import hnds as manos
 import eyes as ojos
 import cdp
-import rmnd as recordatorios
+from Tools import rmnd as recordatorios
 
 
 BUZON_CABECERA = (
@@ -264,7 +264,7 @@ def _sanitizar_titulo(titulo: str) -> str:
 def _consultar_mentor(argumento: str) -> str:
     """Ronda 20: le pregunta a Copilot (el mentor) cómo salir del atasco.
     Devuelve la sugerencia de texto para el cerebro."""
-    import mentor
+    from Tools import mentor
     r = mentor.consultar(CEREBRO, str(argumento or ""), "", "", "", "UNKNOWN")
     if r:
         return (f"Mentor's answer: use '{r['herramienta']}' with "

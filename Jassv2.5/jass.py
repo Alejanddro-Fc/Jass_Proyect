@@ -21,12 +21,12 @@ import mem
 import brn as cer
 import tools as herr
 import hnds as manos
-import mentor
+from Tools import mentor
 import eyes as ojos
 import voice as voz
-import cnt as centinela
-import rmnd as recordatorios
-import thinker as pensador
+from Tools import cnt as centinela
+from Tools import rmnd as recordatorios
+from Tools import thinker as pensador
 
 
 def parsear_respuesta(texto: str) -> list[dict]:
