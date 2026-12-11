@@ -1,0 +1,13 @@
+# .gitignore - Jass v1
+# Nunca subir claves (aunque no haya repo, por si lo compartes algún día)
+
+# Claves de API - NO SUBIR JAMÁS
+.env
+
+# Temporales
+tmp_audio/
+__pycache__/
+*.pyc
+
+# Memoria local (cada PC tiene la suya)
+memoria.json

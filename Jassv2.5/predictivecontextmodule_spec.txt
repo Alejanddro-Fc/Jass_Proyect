@@ -1,0 +1,19 @@
+Predictive Context Module Specification
+
+Objective: Anticipate user needs by analyzing workflow patterns.
+
+Core Components:
+1. SQLite Database: Logs app focus, file paths, and command sequences.
+2. Markov Chain Engine: Calculates transition probabilities between tasks.
+3. Proactive Trigger: Executes pre-loading (e.g., opening files, starting servers) based on high-probability predictions.
+
+Logic Flow:
+- Monitor active window titles and process IDs.
+- Update SQLite table: [timestamp, app_name, file_path, command_type].
+- Every 5 minutes, run analysis to update the probability matrix.
+- If probability > 0.85 for a specific next action, prepare the environment (e.g., open VS Code, load specific project files).
+
+Implementation:
+- Background thread using threading.Thread.
+- Use psutil for system monitoring.
+- SQLite for persistent storage.
