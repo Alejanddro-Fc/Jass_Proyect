@@ -9,6 +9,12 @@ A personal voice/text assistant project (Windows-focused) that combines:
 
 > **Note:** This repository snapshot is provided as-is. Some features depend on local tools, browser profiles, and third-party services (API keys, network access).
 
+## AI-assisted development
+
+- Approximately **95% of the code in this repository was generated with AI assistance** (human-guided).
+- **Model used:** **Big Pickle** (provider: **opencode**, model ID: `big-pickle`).
+- **How it was made:** the codebase was produced through iterative, conversational development sessions—describing goals and constraints, requesting implementations/refactors, reviewing diffs, and applying changes step by step (including module scaffolding, feature wiring, documentation edits, and cleanup). Human input directed design choices, tested behavior in the local environment, and decided what to keep or modify.
+
 ## Highlights
 
 - **Conversation loop**: voice + keyboard input, text/voice output (`jass.py`)
