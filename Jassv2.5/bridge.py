@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import config
-import mentor
+from Tools import mentor
 
 # Whitelist: tools the bridge may execute if a response requests it.
 HERRAMIENTAS_EJECUTABLES = {
