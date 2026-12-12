@@ -247,6 +247,72 @@ def cerrar_app(nombre: str) -> str:
         return f"Couldn't close {nombre}: {e}"
 
 
+def _spotify_uri(consulta: str) -> str:
+    """Ronda 11: construye el deep link de búsqueda de Spotify
+    ('spotify:search:<consulta>'). Se mantiene pura (sin efectos) para los
+    tests; la consulta se URL-encodea y se le quitan comillas envolventes."""
+    from urllib.parse import quote
+    q = str(consulta).strip().strip('"').strip("'")
+    return "spotify:search:" + quote(q)
+
+
+def _busqueda_url(consulta: str) -> str:
+    """Ronda 25 (11/10/26): construye la URL de resultados de búsqueda para el
+    buscador configurado (config.BUSCADOR_URL, con {q}). Se mantiene PURA (sin
+    efectos) para poder testearla sin abrir nada. La consulta se codifica con
+    quote_plus (espacios -> '+' y caracteres raros escapados)."""
+    from urllib.parse import quote_plus
+    q = str(consulta).strip().strip('"').strip("'")
+    return config.BUSCADOR_URL.format(q=quote_plus(q))
+
+
+def abrir_busqueda(consulta: str) -> str:
+    """Ronda 25 (11/10/26): abre el navegador DIRECTAMENTE en la página de
+    resultados, con PowerShell (Start-Process), SIN scrapear y SIN teclear nada
+    — es el camino RÁPIDO para cuando el jefe quiere VER la búsqueda en pantalla
+    (buscar_web es para que Jarvis LEA el resultado y lo resuma). Antes esto se
+    intentaba con 'escribir' (teclado sintético), que en el Chromium del
+    navegador no aterriza y lo hacía lento/frágil (incidente real, 10/10/26)."""
+    q = str(consulta).strip().strip('"').strip("'")
+    if not q:
+        return "Format error: tell me what to search for."
+    url = _busqueda_url(q)
+    try:
+        # CREATE_NO_WINDOW: sin consola parpadeando. Start-Process usa el
+        # navegador por defecto (ShellExecute) — un solo salto, rápido.
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command", f"Start-Process '{url}'"],
+            close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as e:
+        # Respaldo: abrir con el shell directo (mismo ShellExecute, sin python-ps)
+        try:
+            os.startfile(url)
+        except Exception:
+            return f"Couldn't open the search: {e}"
+    return f"Opened the browser on the search results for '{q}'."
+
+
+def spotify_buscar(consulta: str) -> str:
+    """Ronda 11 (20/09/26): abre Spotify DIRECTAMENTE en la búsqueda de algo
+    usando un deep link ('spotify:search:...') en vez del teclado sintético —
+    el input sintético (teclear/clipboard/clic) NO aterriza en el Chromium de
+    Spotify, así que la búsqueda con 'escribir' siempre fallaba. El deep link
+    le dice a Windows 'abre Spotify y busca X': cero teclas. Si Spotify no
+    está abierto, el esquema de URI lo lanza solo (es de instancia única, así
+    que si ya está, se limita a cambiar a la vista de búsqueda)."""
+    q = str(consulta).strip().strip('"').strip("'")
+    if not q:
+        return "Format error: give me the artist or song to search in Spotify."
+    uri = _spotify_uri(consulta)
+    try:
+        os.startfile(uri)          # ShellExecute maneja el esquema spotify:
+    except Exception as e:
+        return f"Couldn't open Spotify deep link: {e}"
+    time.sleep(3.0)                # dar tiempo a que cargue los resultados
+    return f"Opened Spotify searching for '{q}' (deep link)."
+
+
 # ── Foco de ventana + fullscreen (ronda 8) ─────────────────────
 # El problema de antes: 'win+up' MAXIMIZABA la ventana equivocada (o ninguna).
 # Ahora: 1) se localiza la ventana de la app por proceso, 2) se trae al frente,
@@ -257,6 +323,46 @@ from ctypes import wintypes
 
 user32 = ctypes.windll.user32
 SW_RESTORE, SW_MAXIMIZE = 9, 3
+
+
+def ver_ventanas() -> str:
+    """Ronda 17: enumera las ventanas VISIBLES con título (y sus flags:
+    [ACTIVE] = la del foco, [FULLSCREEN] = cubre el monitor sin barra de
+    título, o sea un juego). Le da al cerebro un 'vistazo' del estado real:
+    qué está abierto, qué está en primer plano, si el boss está jugando."""
+    resultado = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_int,
+                                     ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        titulo = buf.value.strip()
+        if not titulo:
+            return True
+        try:
+            full = _cubre_monitor(hwnd) and _sin_barra_titulo(hwnd)
+        except Exception:
+            full = False
+        activa = user32.GetForegroundWindow() == hwnd
+        resultado.append(
+            f"- '{titulo}'" + (" [ACTIVE]" if activa else "")
+            + (" [FULLSCREEN]" if full else "")
+        )
+        return True
+
+    try:
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    except Exception as e:
+        return f"Error enumerating windows: {e}"
+    if not resultado:
+        return "No visible windows with titles found."
+    return "Open windows:\n" + "\n".join(resultado[:25])
 
 
 def _main_window_handle(nombre: str) -> int | None:
@@ -283,13 +389,18 @@ def _main_window_handle(nombre: str) -> int | None:
         return None
 
 
-def _traer_al_frente(handle: int) -> None:
+def _traer_al_frente(handle: int, restaurar: bool = True) -> None:
     """Restaura (si está minimizada) y pone la ventana al frente.
     Truco del ALT: Windows bloquea el cambio de foco si el proceso que
     pide el foco no es el foreground — una tecla ALT falsa lo desbloquea.
-    (Sin esto, teclas como F11 se iban a la consola, no a la app.)"""
-    user32.ShowWindow(handle, SW_RESTORE)
-    time.sleep(0.15)
+    (Sin esto, teclas como F11 se iban a la consola, no a la app.)
+    Ronda 11 (20/09/26): `restaurar=False` salta el ShowWindow(SW_RESTORE)
+    — restaurar DES-MAXIMIZA la ventana y rompía el fullscreen recién
+    aplicado (notepad volvía a sus bounds originales tras cubrir el
+    monitor)."""
+    if restaurar:
+        user32.ShowWindow(handle, SW_RESTORE)
+        time.sleep(0.15)
     user32.keybd_event(0x12, 0, 0, 0)            # ALT down (desbloquea foco)
     user32.SetForegroundWindow(handle)
     user32.BringWindowToTop(handle)
@@ -334,6 +445,22 @@ def _sin_barra_titulo(handle: int) -> bool:
     return not (estilo & WS_CAPTION)
 
 
+def en_juego() -> bool:
+    """Ronda 16 (Fase C-lite): ¿la ventana ACTIVA es un juego a pantalla
+    completa sin barra de título de Windows? Si es True, el usuario está
+    jugando AHORA: Jarvis no debe robarle el foco ni moverle el mouse —
+    la regla dinámica del system prompt depende de esto."""
+    try:
+        h = user32.GetForegroundWindow()
+        if not h:
+            return False
+        if not _cubre_monitor(h):
+            return False
+        return _sin_barra_titulo(h)
+    except Exception:
+        return False
+
+
 def fullscreen(nombre: str) -> str:
     """VERDADERO fullscreen, por DOS vías: primero F11 (browsers y apps con
     atajo); si tras F11 la ventana cubre el monitor PERO SIGUE TENIENDO barra
@@ -368,7 +495,7 @@ def fullscreen(nombre: str) -> str:
     pyautogui.hotkey("f11")
     time.sleep(0.8)
     if _cubre_monitor(handle) and _sin_barra_titulo(handle):
-        _traer_al_frente(handle)   # el atajo pudo robar el foco: devolverlo
+        _traer_al_frente(handle, restaurar=False)   # el atajo pudo robar el foco: devolverlo
         return f"Switched {nombre} to fullscreen (F11)."
 
     # Vía 2: fullscreen real por estilos (sin barra de título)
@@ -393,8 +520,9 @@ def fullscreen(nombre: str) -> str:
             break
     # Los cambios de estilo ROMPEN el foco de teclado — la ventana deja de ser
     # foreground y las teclas siguientes (ctrl+l, escribir) se irían a otra
-    # parte. Reaplicar el foco SIEMPRE (no solo si cubre).
-    _traer_al_frente(handle)
+    # parte. Reaplicar el foco SIEMPRE (no solo si cubre) — pero SIN restaurar
+    # (restaurar des-maximiza y destruye el fullscreen, Ronda 11).
+    _traer_al_frente(handle, restaurar=False)
     if _cubre_monitor(handle) and _sin_barra_titulo(handle):
         return f"Switched {nombre} to fullscreen (windowless)."
     return (f"Applied fullscreen attempt to {nombre}, but its window still "

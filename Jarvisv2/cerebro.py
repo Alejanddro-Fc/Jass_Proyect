@@ -4,6 +4,7 @@
 # Incluye visión: puede recibir una imagen y describirla/analizarla.
 
 import base64
+import threading
 import time
 from openai import OpenAI
 from config import (
@@ -28,6 +29,11 @@ class Cerebro:
             timeout=TIEMPO_MAX_LLM,
             max_retries=2,
         )
+        # R23.1: el centinela (hilo aparte) y el bucle principal comparten
+        # este Cerebro. RLock serializa las llamadas a la API: si el jefe le
+        # está escribiendo, el centinela espera (y viceversa). El chat SIEMPRE
+        # tiene prioridad porque el centinela tiene su propio throttle.
+        self._lock = threading.RLock()
 
     # ── Texto (pensar) ─────────────────────────────────────────
 
@@ -48,11 +54,12 @@ class Cerebro:
         if not any(m.get("role") == "user" for m in mensajes):
             mensajes.append({"role": "user", "content": "..."})
 
-        resp = self.client.chat.completions.create(
-            model=self.modelo,
-            temperature=LLM_TEMPERATURA,
-            messages=mensajes,
-        )
+        with self._lock:
+            resp = self.client.chat.completions.create(
+                model=self.modelo,
+                temperature=LLM_TEMPERATURA,
+                messages=mensajes,
+            )
         return (resp.choices[0].message.content or "").strip()
 
     # ── Visión (ver) ───────────────────────────────────────────
@@ -75,11 +82,12 @@ class Cerebro:
             ],
         })
 
-        resp = self.client.chat.completions.create(
-            model=self.modelo,
-            temperature=0.2,
-            messages=mensajes,
-        )
+        with self._lock:
+            resp = self.client.chat.completions.create(
+                model=self.modelo,
+                temperature=0.2,
+                messages=mensajes,
+            )
         return (resp.choices[0].message.content or "").strip()
 
     # ── Utilidad ───────────────────────────────────────────────

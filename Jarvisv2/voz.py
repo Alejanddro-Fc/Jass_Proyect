@@ -12,6 +12,38 @@ from pathlib import Path
 import config
 
 
+def _sin_sir(texto: str) -> str:
+    """Ronda 19 (25/09/26): el prompt prohíbe tratarse de 'sir' (el jefe es
+    'boss'), pero el modelo se lo coló en un resumen real ('Task finished,
+    sir.'). Aquí se normaliza ANTES de hablar y de imprimir: 'sir' suelto
+    (como palabra) pasa a 'boss'. No toca palabras que solo contengan 'sir'
+    (deseo, siren, etc.) porque exige límites de palabra."""
+    import re
+    return re.sub(r"\bsir\b", "boss", texto or "", flags=re.IGNORECASE)
+
+
+def _limpiar_texto_hablado(texto: str) -> str:
+    """Ronda 13 (23/09/26): deja el texto listo para el TTS.
+    - Quita markdown que el cerebro a veces mete ('*Titulo*' se leía como
+      'star Titulo star', '**negrita**', `codigo`, # encabezado, > cita)
+    - Colapsa '...'/'…' y espacios/saltos de línea (edge-tts hace pausas
+      largas ahí) — eso es lo que más ralentiza la voz.
+    Ronda 19: normaliza 'sir' → 'boss' (el jefe no es 'sir').
+    Devuelve una sola línea limpia (los guiones bajos se respetan: son parte
+    de nombres reales de archivos)."""
+    import re
+    t = texto
+    t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)   # bloques de código
+    t = re.sub(r"`+", "", t)                              # backticks sueltos
+    t = re.sub(r"\*+", "", t)                             # asteriscos (cursiva/negrita)
+    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)               # encabezados markdown
+    t = re.sub(r"(?m)^\s*>\s*", "", t)                    # citas
+    t = re.sub(r"[…]{2,}", ".", t)                        # elipsis unicode
+    t = re.sub(r"\.{2,}", ".", t)                         # puntos repetidos
+    t = re.sub(r"\s+", " ", t)                            # espacios, tabulaciones y nuevas líneas
+    return _sin_sir(t).strip()
+
+
 def _reproducir_audio(ruta: Path):
     """Reproduce un wav/mp3 con pygame (ya instalado en tu env)."""
     import pygame
@@ -19,6 +51,7 @@ def _reproducir_audio(ruta: Path):
     # Detener música previa para no solaparse
     pygame.mixer.music.stop()
     pygame.mixer.music.load(str(ruta))
+    pygame.mixer.music.set_volume(config.VOZ_VOLUMEN)   # Ronda 12: -30%
     pygame.mixer.music.play()
     while pygame.mixer.music.get_busy():
         import time
@@ -140,6 +173,10 @@ def hablar(texto: str, sincrono: bool = True) -> str:
     if not config.HABLAR:
         return "[voz desactivada en config]"
     if not texto or not texto.strip():
+        return ""
+
+    texto = _limpiar_texto_hablado(texto)   # Ronda 13: fuera markdown y pausas
+    if not texto:
         return ""
 
     config.AUDIO_TMP.mkdir(parents=True, exist_ok=True)
