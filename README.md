@@ -14,6 +14,7 @@ A personal voice/text assistant project (Windows-focused) that combines:
 - Approximately **95% of the code in this repository was generated with AI assistance** (human-guided).
 - **Model used:** **Big Pickle** (provider: **opencode**, model ID: `big-pickle`).
 - **How it was made:** the codebase was produced through iterative, conversational development sessions—describing goals and constraints, requesting implementations/refactors, reviewing diffs, and applying changes step by step (including module scaffolding, feature wiring, documentation edits, and cleanup). Human input directed design choices, tested behavior in the local environment, and decided what to keep or modify.
+- Also, this is my **First oficcial project** so i'd really appreciate any advice you could give me.
 
 ## Highlights
 
