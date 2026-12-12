@@ -127,7 +127,6 @@ VERIFICAR_VISUAL_OMITIR = {
     "brave_cdp",                         # ronda 16: controla su pestaña, no tu monitor
     "ejecutar_python", "consultar_scripts", "ver_ventanas",  # ronda 17: no cambian tu pantalla
     "leer_buzon", "responder_buzon", "proponer_copilot",        # ronda 18: buzón con Copilot
-    "consultar_mentor",                                        # ronda 20: no cambia tu pantalla
     "buscar_archivos",            # ronda 24: busca en discos, no cambia la pantalla
 }
 
@@ -139,40 +138,6 @@ VERIFICAR_VISUAL_OMITIR = {
 # de REINTENTOS_MAX intentos con la misma manera de hacerlo.
 REINTENTOS_MAX = 2              # máx. intentos con el MISMO método (1 = nunca reintentar)
 REINTENTOS_ESPERA = 2.5         # pausa entre intentos (segundos)
-
-# --- MENTOR: Jass consulta a Copilot cuando algo falla (ronda 20, 25/09/26) ---
-# Orden de Aaron: "cuando vaya a hacer una orden que yo le pida, que te hable
-# a ti, y te consultes solo en caso de que el resultado sea un error. Tú le
-# darás la solución y él volverá a intentarlo sin pedirme permiso."
-#
-# Flujo: la herramienta falla → reintento con el MISMO método → cambio de
-# método automático → si tampoco, consulta al MENTOR (Copilot) con el contexto
-# real (la orden, el error, el catálogo y notas del vault) → aplica la solución
-# y REINTENTA SOLO, sin molestar al jefe.
-MENTOR_ACTIVADO = True          # False = comportamiento viejo (pregunta al jefe)
-MENTOR_MAX_SOLUCIONES = 2       # máx. soluciones distintas del mentor por acción
-MENTOR_ESPERA = 2.0             # pausa antes de aplicar la solución (segundos)
-MENTOR_PIDE_PERMISO = False     # False = NUNCA pedir permiso para reintentar
-# Cuando el mentor tampoco puede, la pregunta se deja en el buzón para que
-# Copilot (el del vault) la vea en el próximo chat, en vez de cortar la tarea.
-MENTOR_ESCALAR_A_BUZON = True
-MENTOR_ID_BASE = "M"            # IDs de escalado: M-001, M-002...
-
-# --- PUENTE: Copilot siempre despierto (ronda 21, 25/09/26) ---
-# El mentor de arriba llama a la MISMA API desde el propio proceso de Jass
-# (rápido, pero Jass tiene que estar vivo). El PUENTE es un proceso aparte
-# que se queda escuchando: si está encendido, CUALQUIER proceso de la PC puede
-# preguntarle a Copilot por HTTP y recibe la respuesta al instante, aunque Jass
-# esté parado y aunque nadie esté chateando. Así es como se trabaja "en vivo".
-PUENTE_ACTIVADO = True           # False = el mentor no usa el puente
-PUENTE_HOST = "127.0.0.1"        # solo local: nunca escuchar en la red
-PUENTE_PUERTO = 8770
-PUENTE_URL = f"http://{PUENTE_HOST}:{PUENTE_PUERTO}/consulta"
-# Token compartido: sin él, el puente rechaza la petición. Evita que cualquier
-# programa de la PC (o de una web) le pida cosas a tu asistente.
-PUENTE_TOKEN = _env.get("PUENTE_TOKEN", "jass-copilot-local-8770")
-PUENTE_TIMEOUT = 12.0            # segundos que espera Jass la respuesta
-PUENTE_LOG = BASE_DIR / "puente.log"
 
 # --- Autosave de sesión al segundo cerebro (ronda 15, 25/09/26) ---
 # Cada N órdenes, Jass guarda un snapshot de la sesión del día en
@@ -267,75 +232,6 @@ APPS = {
     "ajustes":   ("start ms-settings:",             "SystemSettings.exe"),
 }
 
-# --- CENTINELA: Jass en segundo plano (ronda 23, 09/10/26) ---
-# Mientras Jass está activo, un hilo vigila la pantalla y los recursos:
-# - Cada INTERVALO segundos mira qué hay en el monitor (sin robar foco).
-# - Cada ANALISIS_CADA segundos (o cuando la pantalla cambia) manda una
-#   captura pequeña al cerebro para entender qué estás haciendo.
-# - Si un programa acapara CPU/RAM por encima del umbral de forma sostenida,
-#   PREGUNTA por voz antes de cerrar nada ("con solicitud", como pediste).
-# - Nunca interrumpe si estás jugando, si no hay nadie en el teclado, si
-#   estás hablando con Jass o si ya interrumpió demasiado en la última hora.
-CENTINELA_ACTIVADO = True           # False = Jass vuelve a ser solo reactivo
-CENTINELA_INTERVALO = 5.0           # bucle base: ver la pantalla cada 5 s
-CENTINELA_ANALISIS_CADA = 60.0      # R23.1: máx. UNA llamada de visión cada N s
-                                    # (ANTES "cada 25 s o si la pantalla cambia"
-                                    # = una llamada cada ~5 s, saturaba la API
-                                    # y el chat no respondía). Ahora el tope es
-                                    # REAL: se analiza como mucho 1 vez/min,
-                                    # aunque la pantalla esté cambiando.
-CENTINELA_CAPTURA_ANCHO = 480       # captura pequeña para análisis (rápida)
-CENTINELA_CAPTURA_QUALITY = 40
-# Umbrales de "acaparamiento" (sostenido durante SOSTENIDO_CICLOS ciclos)
-CENTINELA_CPU_UMBRAL = 80.0         # % de un solo núcleo por proceso
-CENTINELA_MEM_MB_UMBRAL = 1500      # MB de RAM por proceso
-CENTINELA_SOSTENIDO_CICLOS = 3      # ciclos seguidos para considerar acaparamiento
-# Reglas de "no molestar"
-CENTINELA_IDLE_MAX = 600            # si nadie toca teclado/mouse > 10 min, no pregunta
-CENTINELA_INTERRUPCIONES_HORA = 2   # máx. veces por hora que interrumpe por voz
-CENTINELA_COOLDOWN_PROCESO = 1200   # 20 min mínimo entre preguntas por el MISMO proceso
-CENTINELA_PREGUNTA_VOZ = True       # True = anuncia por voz y pide confirmación
-                                    # (la respuesta llega por el chat del jefe:
-                                    # teclado o voz — R23.1, ya no usa un 2º mic)
-                                    # False = solo lo anota en memoria, no pregunta
-CENTINELA_LOG = BASE_DIR / "centinela.log"
-CENTINELA_LOG_CONSOLA = False       # R23.1: NO imprimir en la consola del chat
-                                    # (antes escupía cada 5 s y enterraba el
-                                    # prompt "> " donde el jefe escribe). Todo
-                                    # va solo al archivo centinela.log.
-# --- CENTINELA: comentario al ABRIR una ventana nueva (ronda 25, 11/10/26) ---
-# Orden de Aaron: "cuando se abra una ventana nueva, que comente algo (un
-# chiste, una observación, lo que sea)". El centinela vigila las ventanas
-# VISIBLES con título; cuando aparece una que antes no estaba, suelta UNA
-# frase corta por voz. No interrumpe si estás jugando/ausente/hablando, ni
-# más de una vez cada COOLDOWN ni más de POR_HORA veces por hora.
-CENTINELA_VENTANA_COMENTAR = True      # False = no comenta ventanas nuevas
-CENTINELA_VENTANA_LLM = True           # True = frase con el cerebro (con
-                                       # respaldo por plantillas si falla);
-                                       # False = SOLO plantillas (sin gastar API)
-CENTINELA_VENTANA_COOLDOWN = 45.0      # seg. mínimos entre dos comentarios
-CENTINELA_VENTANA_POR_HORA = 8         # máx. comentarios por hora
-CENTINELA_VENTANA_SILENCIO = 20.0      # seg. que NO comenta tras una orden
-                                       # (para no comentar lo que Jass abre)
-# Títulos que NUNCA se comentan (ruido del sistema; comparación por substring
-# en minúsculas).
-CENTINELA_VENTANA_IGNORAR = {
-    "program manager", "msctfime", "default ime", "windows input experience",
-    "microsoft text input", "geforce overlay", "nvidia overlay", "cortana",
-    "windows shell experience",
-}
-# Procesos que NUNCA propone cerrar (sistema y antivirus)
-CENTINELA_PROTEGIDOS = {
-    "system", "system idle process", "svchost.exe", "dwm.exe", "csrss.exe",
-    "wininit.exe", "services.exe", "lsass.exe", "winlogon.exe", "smss.exe",
-    "explorer.exe", "searchindexer.exe", "searchapp.exe", "runtimebroker.exe",
-    "shellexperiencehost.exe", "startmenuexperiencehost.exe",
-    "textinputhost.exe", "ctfmon.exe", "conhost.exe", "openconsole.exe",
-    "windowsdefender", "mssense.exe", "msmpeng.exe", "antimalware service executable",
-    "audiodg.exe", "taskhostw.exe", "registry", "memory compression",
-    "python.exe", "pythonw.exe", "code.exe", "obsidian.exe",  # Jass y su jefe
-}
-
 # --- RECORDATORIOS Y AGENDA (ronda 28, 11/10/26) ---
 # Orden de Aaron: "recuérdame X a las 6" — apuntar cosas y que Jass AVISE
 # por voz cuando vencen, TAMBIÉN MIENTRAS JUEGO. El aviso es solo audio (TTS,
@@ -363,7 +259,7 @@ RECORDATORIOS_VENTANA_ATRASO = 6 * 3600   # 6 horas
 #
 # Sobre presupuesto: el modelo es gratis, así que NO hay límite de coste. Lo que
 # sí hay son límites de ESTABILIDAD, y son estos cuatro. Motivo real: la Ronda 23,
-# en la que el centinela analizaba la pantalla cada ~5 s, se comió la cuota
+# en la que un bucle de fondo analizaba la pantalla cada ~5 s, se comió la cuota
 # gratuita de Gemini y cerebro.pensar() empezó a fallar — Jass quedó mudo frente
 # al chat. Gratis no es ilimitado.
 PENSAMIENTO_ACTIVADO = True      # kill-switch: False = no arranca el pensador

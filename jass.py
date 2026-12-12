@@ -21,10 +21,8 @@ import mem
 import brn as cer
 import tools as herr
 import hnds as manos
-from Tools import mentor
 import eyes as ojos
 import voice as voz
-from Tools import cnt as centinela
 from Tools import rmnd as recordatorios
 from Tools import thinker as pensador
 
@@ -138,18 +136,6 @@ def _resto_tras_despertar(texto: str) -> str:
     while palabras and _normalizar_orden(palabras[0]) in _MULETILLAS + _CORTESIA:
         palabras.pop(0)
     return " ".join(palabras).strip(" \t,.:;¡!¿?-\"'")
-
-
-def _aviso_voz(hablando: bool) -> None:
-    """Ronda 27 (11/10/26): avisa al centinela si el jefe está HABLANDO AHORA.
-
-    Los oídos son ahora continuos (el micro queda abierto esperando tu voz), así
-    que NO podemos marcar 'en_conversacion' durante toda la espera o el centinela
-    nunca comentaría ventanas. Este callback lo pone a True SOLO mientras hay voz
-    de verdad, y el bucle principal lo vuelve a False al terminar.
-    """
-    centinela.SENTINELA.en_conversacion = bool(hablando)
-
 
 
 def _guardar_resumen_sesion(memoria, titulo: str | None = None) -> str:
@@ -267,7 +253,7 @@ def _resumir_tarea(orden: str, ejecutados: list, errores: list, cerebro,
 # 'error' en su respuesta se declaraba fallida. En vivo (28/09/26) pasó:
 # consultar_scripts listó 31 scripts con éxito y Jass lo霸主 como fallo
 # porque una de las descripciones decía 'script con error...'. A partir de
-# ahí todo se desvió: reintento, cambio de método, mentor, y la tarea real
+# ahí todo se desvió: reintento, cambio de método, y la tarea real
 # nunca se hizo.
 _ERROR_POR_HERRAMIENTA = (
     "herramienta desconocida",   # no existe en el catálogo
@@ -315,7 +301,7 @@ def _parece_fallo(texto: str) -> bool:
 # pegar una lista, el planificador propuso 'presionar' (pulsar una tecla): está
 # en el catálogo, así que pasó la validación, y Jass fue a pulsar teclas
 # en vez de resolver la tarea. Una alternativa ciega para una herramienta
-# que NO es ciega es una tontería: se rechaza y se escala al mentor.
+# que NO es ciega es una tontería: se rechaza.
 _HERRAMIENTAS_CIEGAS = ("presionar", "escribir", "clic_pos", "clic_en",
                         "foco_ventana", "maximizar_ventana", "fullscreen")
 
@@ -609,10 +595,6 @@ def main():
 
     voz.hablar("Good evening, boss. Jass online.", sincrono=True)
 
-    # Ronda 23: el centinela observa la pantalla y los recursos en un hilo
-    # aparte mientras Jass vive. Si algo acapara, PREGUNTA antes de cerrar.
-    print(centinela.SENTINELA.arrancar(cerebro, memoria))
-
     # Ronda 28: el anunciador de recordatorios vive en su propio hilo y avisa
     # por voz cuando algo vence — TAMBIÉN mientras el jefe juega (el aviso es
     # solo audio: no roba foco, ni mouse, ni teclado).
@@ -637,10 +619,7 @@ def main():
             orden = input().strip()
         else:
             from ears import escuchar, TECLADO
-            try:
-                orden = escuchar(al_voz=_aviso_voz)
-            finally:
-                centinela.SENTINELA.en_conversacion = False
+            orden = escuchar()
             if orden == TECLADO:
                 # El jefe tecleó algo: leemos la consola (sin dejar de escuchar).
                 print("\n> ", end="", flush=True)
@@ -662,7 +641,6 @@ def main():
         if en_silencio:
             if config.SILENCIO_ACTIVADO and _es_despertar(orden):
                 en_silencio = False
-                centinela.SENTINELA.silenciar_total(False)
                 # Ronda 33: silencio ≠ ceguera. El silencio suprime la VOZ, no
                 # el PENSAMIENTO (PENSAMIENTO_EN_SILENCIO=True por defecto), así
                 # que con `True` esta llamada no detiene nada.
@@ -686,7 +664,6 @@ def main():
         # ── ORDEN DE SILENCIO (standby) ────────────────────────
         if config.SILENCIO_ACTIVADO and _es_orden_silencio(orden):
             en_silencio = True
-            centinela.SENTINELA.silenciar_total(True)  # el centinela también calla
             # Ronda 33: el pensador NO se detiene por el silencio — el silencio
             # es de voz, no de pensamiento (PENSAMIENTO_EN_SILENCIO).
             pensador.PENSADOR.silenciar(True)
@@ -707,8 +684,6 @@ def main():
         # ── ORDEN DE APAGADO (ronda 26: "apágate", ya no solo "exit") ──
         if _es_orden_salida(orden):
             voz.hablar("Powering down. Until next time, boss.")
-            # Ronda 23: apagar el observador en segundo plano
-            centinela.SENTINELA.detener()
             # Ronda 28: apagar también el anunciador de recordatorios
             recordatorios.ANUNCIADOR.detener()
             # Ronda 33: apagar también el pensador
@@ -717,17 +692,6 @@ def main():
             print(f"[segundo cerebro] {_guardar_resumen_sesion(memoria)}")
             break
 
-        # Ronda 23.1: si el centinela preguntó por voz si cierra un programa
-        # que acapara recursos, lo que el jefe diga/escriba AHORA es la
-        # respuesta (yes/no) a ESA pregunta, no una orden nueva. Así Jass
-        # no roba el micrófono: la confirmación llega por el chat normal.
-        if centinela.SENTINELA.confirmacion_pendiente():
-            manejado, m_cent = centinela.SENTINELA.resolver_confirmacion(orden)
-            if manejado:
-                if m_cent:
-                    print(f"JASS: {m_cent}")
-                    voz.hablar(m_cent)
-                continue
 
         # ── 2. PENSAR CON MEMORIA ──────────────────────────────
         contexto = memoria.contexto()
@@ -751,16 +715,6 @@ def main():
             "'comando_powershell' and 'guardar_archivo' with absolute paths "
             "like C:\\Users\\...). NEVER invent Windows paths like "
             "C:\\Proyectos.py (it does not exist)."
-            "\n\n"
-            "MENTOR = COPILOT (Ronda 20): when an action FAILS (tool error or "
-            "visual PROBLEM), after retrying and changing method once, you "
-            "CONSULT COPILOT — the vault assistant who knows Aaron's notes, "
-            "history and decisions — with 'consultar_mentor'. You then apply "
-            "his concrete suggestion and RETRY IT YOURSELF. NEVER ask the "
-            "boss for permission to retry: he wants it fixed autonomously, "
-            "silently. Only if EVERYTHING fails do you mention it once, "
-            "briefly, and keep going with the rest of the sequence. "
-            "Consult him ONLY on errors — do not chat with him otherwise.\n\n"
             "SECOND BRAIN (Ronda 14): Aaron's Obsidian vault lives at "
             r"C:\Users\aaron\Documents\AI;  " "the folder 'Segundo-Cerebro' "
             "inside it is his LONG-TERM KNOWLEDGE BASE — exported past "
@@ -873,31 +827,6 @@ def main():
                 "needs his screen, say so and ask instead of acting."
             )
 
-        # Ronda 23: el centinela vive en segundo plano; su estado va al prompt
-        # para que Jass sepa qué hay en pantalla aunque no le hayan hablado.
-        estado_centinela = centinela.SENTINELA.estado()
-        if estado_centinela:
-            system += (
-                "\n\nBACKGROUND WATCH (Ronda 23 — live from the Centinela "
-                f"observer): {estado_centinela}. This is happening RIGHT NOW, "
-                "before the boss's order. Keep it in mind for context (e.g. "
-                "if he talks about 'that' or 'the video' without naming it, "
-                "this tells you what he means). The Centinela may have asked "
-                "him to close a resource hog recently — do not re-ask about "
-                "the same app unless he brings it up."
-            )
-        sugs = centinela.SENTINELA.sugerencias()
-        if sugs:
-            cadena = "; ".join(
-                f"{s['accion']} {s['app']} ({s['porque']})" for s in sugs if s.get("porque"))
-            if cadena:
-                system += (
-                    "\n\nOBSERVER SUGGESTIONS: "
-                    + cadena
-                    + ". You MAY mention ONE briefly at the end of your reply "
-                    "if it is clearly useful — but NEVER act, open or close "
-                    "anything without an explicit order."
-                )
 
         # Historial para continuidad natural (limitado, ligero)
         historial.append({"role": "user", "content": orden})
@@ -923,10 +852,6 @@ def main():
             nombres = [a.get("herramienta", "") for a in acciones]
             memoria.agregar("user", orden, accion=f"ordenó secuencia: {', '.join(nombres)}")
 
-            # Ronda 25: mientras Jass ejecuta esta orden, NO comentar ventanas
-            # nuevas — las que abra él mismo (abrir_app, abrir_busqueda...) no
-            # deben generar una broma del centinela.
-            centinela.SENTINELA.silenciar_ventanas(config.CENTINELA_VENTANA_SILENCIO)
 
             # 1) Anunciar el plan en voz (una sola vez, antes de ejecutar)
             anuncio = _extraer_anuncio(respuesta)
@@ -949,7 +874,7 @@ def main():
 
                 intento = 0
                 alternativa_usada = False   # ronda 12: 2 fallos del MISMO método → otro método
-                soluciones_mentor = 0        # ronda 20: cuántas soluciones pidió al mentor
+                alternativas_agotadas = False  # ya se intento cambiar de metodo
                 ya_probados = set()          # ronda 20: (herramienta, argumento) ya probados
                 alternativas_agotadas = False  # ronda 20: ya se intentó cambiar de método
                 while True:
@@ -984,8 +909,6 @@ def main():
                         continue
 
                     # Ronda 12: 2 fallos del MISMO método → OTRO método
-                    # (ronda 20: al agotarlo queda marcado para que el mentor
-                    # sea la siguiente rung, no el jefe preguntando)
                     if interferencia and not alternativa_usada:
                         alternativas_agotadas = True
                         nombre_anterior_para_alt = nombre
@@ -1010,50 +933,13 @@ def main():
                                     accion="cambio de método",
                                 )
                             else:
-                                # Ronda 22: alternativa sin sentido → al mentor
+                                # Ronda 22: alternativa sin sentido
                                 print(f"[alternativa] DESCARTADA: {alt['herramienta']} "
                                       f"no puede sustituir a {nombre_anterior_para_alt}.")
                                 alternativas_agotadas = True
                             time.sleep(config.REINTENTOS_ESPERA)
                             continue
 
-                    # Ronda 20: si se agotaron reintentos Y el cambio de
-                    # método, Jass consulta al MENTOR (Copilot). Si da una
-                    # solución válida, la APLICA Y REINTENTA SOLO — sin
-                    # pedirle permiso al jefe (orden explícita de Aaron).
-                    if (interferencia and alternativas_agotadas
-                            and soluciones_mentor < config.MENTOR_MAX_SOLUCIONES):
-                        soluciones_mentor += 1
-                        reintentos += 1
-                        sol = mentor.consultar(cerebro, orden, nombre, argumento,
-                                               resultado, veredicto, ya_probados)
-                        if sol:
-                            nombre_anterior = nombre
-                            nombre, argumento = sol["herramienta"], sol["argumento"]
-                            intento = 0
-                            ya_probados.add((nombre, argumento))
-                            print(f"[mentor] Solución: {nombre}({argumento})")
-                            memoria.agregar(
-                                "assistant",
-                                f"Consulté a Copilot: {nombre_anterior} "
-                                f"({str(resultado)[:60]}) no funcionaba; me "
-                                f"sugirió {nombre} — reintentando sin "
-                                f"pedir permiso.",
-                                accion="consulta al mentor",
-                            )
-                            time.sleep(config.MENTOR_ESPERA)
-                            continue
-                        # El mentor tampoco pudo: que lo sepa Copilot de verdad
-                        id_esc = mentor.escalar_a_buzon(cerebro, orden, nombre,
-                                                        resultado)
-                        print(f"[mentor] Sin solución; escalado al buzón {id_esc}")
-                        memoria.agregar(
-                            "assistant",
-                            f"Consulté a Copilot y tampoco encontró salida para "
-                            f"{nombre} — lo dejé en el buzón ({id_esc}) y "
-                            f"continúo.",
-                            accion="escalado al mentor",
-                        )
 
                     # ── Resultado final de la acción (tras reintentos) ──
                     resumen_corto = f"{nombre}: {resultado[:80]}"

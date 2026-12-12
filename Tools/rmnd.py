@@ -373,11 +373,7 @@ class Anunciador:
             time.sleep(max(2.0, config.RECORDATORIOS_INTERVALO))
 
     def _esta_en_silencio(self) -> bool:
-        try:
-            import cnt as centinela
-            return bool(centinela.SENTINELA.esta_mudo())
-        except Exception:
-            return False
+        return False
 
     def _revisar(self, ahora: float | None = None) -> list:
         """Comprueba los vencidos y avisa. Devuelve la lista de eventos:

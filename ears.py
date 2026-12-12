@@ -22,7 +22,7 @@ RATE = 16000  # 16 kHz es suficiente para reconocimiento
 BLOQUE = 1024  # ~64 ms por lectura del micro
 _PREROLL = 5   # bloques previos (~0.32 s) que se guardan para no cortar tu 1ª palabra
 
-# Centinela que devuelve escuchar() cuando el jefe teclea algo en la consola.
+# Marcador que devuelve escuchar() cuando el jefe teclea algo en la consola.
 TECLADO = "\x00__TECLADO__\x00"
 
 
@@ -47,8 +47,7 @@ def escuchar(al_voz=None) -> str | None:
     - Devuelve None si no hay micrófono, si no hablaste, o si no te entendió
       (en ese caso jass.py NO responde y sigue escuchando).
     - Devuelve TECLADO si el jefe tecleó algo (jass.py lee la consola).
-    - al_voz(True/False) avisa cuando empiezas/terminas de hablar, para que el
-      centinela no se meta justo mientras hablas.
+    - al_voz(True/False) avisa cuando empiezas/terminas de hablar.
     """
     try:
         import sounddevice as sd
@@ -65,7 +64,12 @@ def escuchar(al_voz=None) -> str | None:
         print(f"[oidos] No pude leer los dispositivos de audio: {e}. Te paso a teclado.")
         return TECLADO
 
-    print("[oidos] Escuchando... (habla cuando quieras)")
+    try:
+        dev = sd.query_devices(kind="input")
+        nombre_dev = dev.get("name", "?") if isinstance(dev, dict) else "?"
+    except Exception:
+        nombre_dev = "?"
+    print(f"[oidos] Escuchando... (habla cuando quieras) [mic: {nombre_dev}]")
     capturado = _grabar(al_voz=al_voz, max_seg=SEGUNDOS_ESCUCHA)
     if capturado is TECLADO:
         return TECLADO
@@ -137,7 +141,8 @@ def _grabar(al_voz=None, max_seg=None):
                         _aviso(False)
                         break
 
-                if max_seg and (ahora - t_inicio) >= max_seg:
+                limite = max_seg if max_seg else 45
+                if (ahora - t_inicio) >= limite:
                     _aviso(False)
                     break
     except Exception as e:

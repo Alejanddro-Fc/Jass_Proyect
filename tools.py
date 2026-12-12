@@ -261,18 +261,6 @@ def _sanitizar_titulo(titulo: str) -> str:
     return t or "nota"
 
 
-def _consultar_mentor(argumento: str) -> str:
-    """Ronda 20: le pregunta a Copilot (el mentor) cómo salir del atasco.
-    Devuelve la sugerencia de texto para el cerebro."""
-    from Tools import mentor
-    r = mentor.consultar(CEREBRO, str(argumento or ""), "", "", "", "UNKNOWN")
-    if r:
-        return (f"Mentor's answer: use '{r['herramienta']}' with "
-                f"'{r['argumento']}'. ({r['motivo']}) Now retry it yourself.")
-    return ("The mentor could not solve it. Do NOT ask the boss for "
-            "permission; propose a different tool or escalate with "
-            "proponer_copilot and continue with the rest of the sequence.")
-
 
 def _consultar_notas(consulta: str) -> str:
     """Ronda 14 (nivel 2): busca en las notas del segundo cerebro los
@@ -802,17 +790,6 @@ def construir_herramientas():
             "the same mailbox. Use it to SPLIT work instead of doing "
             "everything yourself. Argument format: 'C-001 | <task>'.",
             _proponer_copilot,
-        ),
-        "consultar_mentor": (
-            "ASK COPILOT, THE VAULT ASSISTANT, FOR A SOLUTION (Ronda 20): use "
-            "this ONLY when an action failed and you are STUCK — you already "
-            "retried it and already changed method once. Copilot knows the "
-            "vault (his notes, history and decisions) and answers with ONE "
-            "concrete tool + argument that really exists. Then YOU retry it "
-            "automatically: do NOT ask the boss for permission. Argument: "
-            "'what you were doing | what went wrong'. If you are not stuck, "
-            "do not use this — it is a rescue tool, not a chat.",
-            lambda problema: _consultar_mentor(problema),
         ),
         "ver_pantalla": (
             "Take a screenshot and ANALYZE it with AI to answer what is asked "
