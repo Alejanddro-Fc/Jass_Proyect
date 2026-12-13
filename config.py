@@ -1,52 +1,154 @@
-# config.py - Central configuration for Jass v2.5
-# Adjustable settings live here (API keys loaded from .env).
+# config.py - Configuración central de Jass v2.5
+# Todo lo ajustable vive aquí; las claves se leen de .env (nunca en el código).
 
+import os
 from pathlib import Path
 
-# --- Paths ---
-BASE_DIR = Path(__file__).resolve().parent          # Jassv2.5 folder
-PROYECTOS_DIR = BASE_DIR.parent                     # Proyectos.py folder
-MEMORIA_FILE = BASE_DIR / "memoria.json"            # Persistent memory
-AUDIO_TMP = BASE_DIR / "tmp_audio"                  # Temp voice audio files
+# --- Rutas ---
+BASE_DIR = Path(__file__).resolve().parent          # carpeta del proyecto
+PROYECTOS_DIR = BASE_DIR.parent                     # carpeta Proyectos.py
+MEMORIA_FILE = BASE_DIR / "memoria.json"            # memoria persistente
+AUDIO_TMP = BASE_DIR / "tmp_audio"                  # audios temporales de voz
 
-# --- Vault and second brain ---
-VAULT_DIR = Path(r"C:\Users\aaron\Documents\AI")
+
+def _primer_existente(*candidatos: Path) -> Path:
+    """Primera ruta que existe; si ninguna, la primera candidata."""
+    for c in candidatos:
+        if c.exists():
+            return c
+    return candidatos[0]
+
+
+# --- Vault y segundo cerebro ---
+# Resuelto dinámicamente: JASS_VAULT_DIR > ~/Documents/AI > OneDrive/AI.
+# Antes estaba clavado a C:\Users\aaron\..., lo que rompía en otro equipo.
+def _vault_dir() -> Path:
+    desde_env = os.environ.get("JASS_VAULT_DIR")
+    if desde_env:
+        return Path(desde_env).expanduser()
+    casa = Path.home()
+    return _primer_existente(
+        casa / "Documents" / "AI",
+        casa / "OneDrive" / "Documents" / "AI",
+        casa / "OneDrive" / "AI",
+    )
+
+
+VAULT_DIR = _vault_dir()
 SEGUNDO_CEREBRO_DIR = VAULT_DIR / "Segundo-Cerebro"
 
 
-# --- Load .env (minimal parser) ---
+# --- Cargar .env (parser mínimo, sin dependencias) ---
+def _valor_env(bruto: str) -> str:
+    """Limpia un valor de .env: comillas, comentario en línea y espacios.
+
+    - Si empieza con comilla, se toma hasta la comilla de cierre (permite '#').
+    - Si no, se corta un comentario en línea (' #...') y se quitan espacios.
+    """
+    valor = str(bruto or "").strip()
+    if not valor or valor.startswith("#"):
+        return ""
+    comilla = valor[0]
+    if comilla in "\"'":
+        fin = valor.find(comilla, 1)
+        return valor[1:fin] if fin > 0 else valor[1:]
+    for marca in (" #", "\t#"):
+        corte = valor.find(marca)
+        if corte >= 0:
+            valor = valor[:corte]
+    return valor.strip()
+
+
 def _cargar_env(ruta: Path) -> dict:
-    """Read a simple .env file (key=value, # comments, no export)."""
-    env = {}
-    if not ruta.exists():
+    """Lee un .env simple: KEY=valor, comentarios #, 'export' opcional."""
+    env: dict[str, str] = {}
+    try:
+        texto = ruta.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
         return env
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
+    for linea in texto.splitlines():
         linea = linea.strip()
-        if not linea or linea.startswith("#") or "=" not in linea:
+        if not linea or linea.startswith("#"):
             continue
-        clave, _, valor = linea.partition("=")
-        env[clave.strip()] = valor.strip().strip('"').strip("'")
+        if linea.startswith("export "):
+            linea = linea[len("export "):].lstrip()
+        if "=" not in linea:
+            continue
+        clave, _, bruto = linea.partition("=")
+        clave = clave.strip()
+        if clave:
+            env[clave] = _valor_env(bruto)
     return env
 
 
 _env = _cargar_env(BASE_DIR / ".env")
 
-# --- Brain (LLM) ---
-GEMINI_API_KEY = _env.get("GEMINI_API_KEY", "")
-OPENROUTER_API_KEY = _env.get("OPENROUTER_API_KEY", "")
-DASHSCOPE_API_KEY = _env.get("DASHSCOPE_API_KEY", "")   # Qwen3-TTS voice API
-LLM_API_KEY = GEMINI_API_KEY or OPENROUTER_API_KEY
-LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-LLM_MODELO = "gemini-3.1-flash-lite"
-LLM_TEMPERATURA = 0.3
-TIEMPO_MAX_LLM = 60
 
-# --- Memory ---
+def _get(clave: str, default: str = "") -> str:
+    """Valor de .env y, si no está, del entorno real del proceso."""
+    if clave in _env and _env[clave] != "":
+        return _env[clave]
+    return os.environ.get(clave, default)
+
+
+def _num(clave: str, default, tipo=float):
+    """Número desde .env/entorno, con el default si no se puede convertir."""
+    try:
+        return tipo(_get(clave, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+# --- Cerebro (LLM) ---
+# La URL y el modelo dependen del proveedor ACTIVO: una clave de OpenRouter
+# contra el endpoint de Gemini solo produce errores de autenticación.
+GEMINI_API_KEY = _get("GEMINI_API_KEY")
+OPENROUTER_API_KEY = _get("OPENROUTER_API_KEY")
+DASHSCOPE_API_KEY = _get("DASHSCOPE_API_KEY")        # Qwen3-TTS (voz)
+
+_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+_GEMINI_MODEL = "gemini-3.1-flash-lite"
+_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+_OPENROUTER_MODEL = "google/gemma-3-27b-it:free"
+
+# Proveedor activo: se respeta LLM_PROVIDER solo si TENGO su clave; si no,
+# se elige por la clave disponible (una clave de un proveedor contra la URL
+# del otro solo da errores de autenticación).
+_pedido = _get("LLM_PROVIDER").strip().lower()
+if _pedido == "custom":
+    _PROVEEDOR = "custom"
+elif _pedido == "openrouter" and OPENROUTER_API_KEY:
+    _PROVEEDOR = "openrouter"
+elif _pedido == "gemini" and GEMINI_API_KEY:
+    _PROVEEDOR = "gemini"
+elif GEMINI_API_KEY:
+    _PROVEEDOR = "gemini"
+elif OPENROUTER_API_KEY:
+    _PROVEEDOR = "openrouter"
+else:
+    _PROVEEDOR = "openrouter" if _pedido == "openrouter" else "gemini"
+
+if _PROVEEDOR == "openrouter":
+    _base, _modelo = _OPENROUTER_BASE, _OPENROUTER_MODEL
+else:                                  # gemini o custom (custom: usa overrides)
+    _base, _modelo = _GEMINI_BASE, _GEMINI_MODEL
+
+LLM_PROVEEDOR = _PROVEEDOR
+LLM_BASE_URL = _get("LLM_BASE_URL") or _base
+LLM_MODELO = _get("LLM_MODELO") or _modelo
+LLM_API_KEY = (_get("LLM_API_KEY")
+               or (OPENROUTER_API_KEY if _PROVEEDOR == "openrouter"
+                   else GEMINI_API_KEY)
+               or GEMINI_API_KEY or OPENROUTER_API_KEY)
+LLM_TEMPERATURA = _num("LLM_TEMPERATURA", 0.3)
+TIEMPO_MAX_LLM = _num("TIEMPO_MAX_LLM", 60, int)
+
+# --- Memoria ---
 MEMORIA_MAX_ENTRADAS = 60
 MEMORIA_CONTEXTO = 8
 MEMORIA_MIN_PARA_RESUMIR = 30
 
-# --- Voice (output) ---
+# --- Voz (salida) ---
 VOZ_MOTOR = "edge"
 VOZ_NOMBRE = "en-GB-RyanNeural"
 VOZ_VELOCIDAD = "+15%"
@@ -59,12 +161,29 @@ DASHSCOPE_MODELO = "qwen3-tts-flash"
 DASHSCOPE_VOZ = "Ryan"
 DASHSCOPE_SAMPLE_RATE = 24000
 
-# --- Ears (input) ---
+# --- Oídos (entrada) ---
 IDIOMA_ESCUCHA = "es-MX"
-SEGUNDOS_ESCUCHA = 0
+SEGUNDOS_ESCUCHA = 0          # 0 = escucha continua (corta solo por silencio)
 SEGUNDOS_SILENCIO = 2
 OIDOS_UMBRAL = 180
 OIDOS_MARGEN = 140
+# Tope DURO de una frase (segundos) por si el micro se queda "oído" (ruido
+# constante, ventilador, tele). 0 = sin tope. Antes había un 45 escondido en
+# ears.py que contradecía el docstring de _grabar(); ahora es explícito aquí.
+# 120 s son ~3.8 MB de int16 a 16 kHz: holgado y sin riesgo de memoria.
+SEGUNDOS_MAX_GRABACION = 120
+# Histéresis del corte: mientras hablas, el silencio se mide contra un umbral
+# MÁS BAJO (umbral * esto) y no contra el de arranque. Así una pausa breve
+# (pensar la frase) no corta la grabación a medias.
+OIDOS_HISTERESIS = 0.55
+# recognize_google depende de la red: sin tope puede colgarse en una conexión
+# inestable. operation_timeout del propio Recognizer (segundos).
+OIDOS_TIMEOUT_RED = 10
+# Fallos SEGUIDOS de micrófono antes de rendirse y pasar a teclado. La espera
+# entre reintentos empieza en OIDOS_ESPERA_FALLO y se duplica hasta 5 s: un
+# micro desconectado no inunda la consola en bucle.
+OIDOS_MAX_FALLOS = 3
+OIDOS_ESPERA_FALLO = 1.0
 
 # --- Control por voz: SILENCIO (standby) y APAGADO (ronda 26, 11/10/26) ---
 # Orden de Aaron: "cuando le diga que guarde silencio o que se vaya, que no
@@ -117,6 +236,8 @@ VERIFICAR_VISUAL_REINTENTO = 4.0
 # Acciones en las que NO vale la pena verificar (no cambian la pantalla):
 # esperar (tiempo muerto), herramientas de red/archivos (su efecto no es
 # visual; verificar ahí solo ralentiza y da falsos PROBLEM).
+# IMPORTANTE: cada nombre debe existir en el registro de tools.py (auditado
+# contra el catálogo real: si renombras una herramienta, actualízala aquí).
 VERIFICAR_VISUAL_OMITIR = {
     "esperar", "comando_powershell", "guardar_archivo",
     "buscar_web", "leer_url", "youtube_transcript", "leer_x", "leer_pdf",
@@ -175,6 +296,7 @@ BUZON_FILE = BUZON_DIR / "Buzon.md"
 # Herramientas de INFORMACIÓN: cuando se usan, el resumen final hablado es un
 # RESUMEN de lo encontrado (no solo "task finished, sir"). El cerebro
 # condensa los resultados crudos en 2-3 frases que Jass dice en voz alta.
+# IMPORTANTE: mismos nombres reales del catálogo de tools.py (auditado).
 HERRAMIENTAS_INFO = {
     "buscar_web", "leer_url", "youtube_transcript", "leer_x", "leer_pdf",
     "investigar", "cageero_live", "ver_pantalla",
@@ -194,14 +316,33 @@ HERRAMIENTAS_INFO = {
 BUSQUEDA_REVISIONES_MAX = 2           # re-búsquedas de autocrítica tras la 1ª
 BUSQUEDA_HABLAR_PENSAMIENTO = False   # True = además decir los [pienso] por voz
 BUSQUEDA_RESULTADOS_MAX = 10          # máx. rutas devueltas por buscar_archivos
-# Raíces donde buscar "mis archivos" (no escanea todo el disco):
-BUSQUEDA_RAICES = [
-    Path(r"C:\Users\aaron\Desktop"),
-    Path(r"C:\Users\aaron\Documents"),
-    Path(r"C:\Users\aaron\Downloads"),
-    PROYECTOS_DIR,
-    VAULT_DIR,
-]
+
+
+# Raíces donde buscar "mis archivos" (no escanea todo el disco).
+# Dinámicas: la carpeta personal del usuario actual (Desktop/Documents/Downloads,
+# incluidas las redirecciones a OneDrive), más el proyecto y el vault.
+def _raices_busqueda() -> list[Path]:
+    desde_env = os.environ.get("JASS_BUSQUEDA_RAICES")
+    if desde_env:
+        return [Path(p).expanduser() for p in desde_env.split(os.pathsep) if p.strip()]
+    casa = Path.home()
+    candidatas = [
+        casa / "Desktop",
+        casa / "OneDrive" / "Desktop",
+        casa / "Documents",
+        casa / "OneDrive" / "Documents",
+        casa / "Downloads",
+        PROYECTOS_DIR,
+        VAULT_DIR,
+    ]
+    vistas: list[Path] = []
+    for ruta in candidatas:
+        if ruta.exists() and ruta not in vistas:
+            vistas.append(ruta)
+    return vistas or [casa]
+
+
+BUSQUEDA_RAICES = _raices_busqueda()
 
 # --- Búsqueda web EN PANTALLA (ronda 25, 11/10/26) ---
 # Cuando el jefe pide BUSCAR algo y VERLO en el navegador, Jass abre la página
@@ -213,6 +354,9 @@ BUSCADOR_URL = "https://duckduckgo.com/?q={q}"
 
 # --- Apps conocidas para abrir/cerrar (manos.py) ---
 # nombre_clave: (comando_apertura, proceso_exe)
+# Las claves se comparan ya normalizadas (minúsculas, sin signos), así que
+# "configuración" -> "configuracion" funciona.
+_SETTINGS_APP = ("start ms-settings:", "SystemSettings.exe")   # una sola fuente
 APPS = {
     "spotify":   ("start spotify",                  "spotify.exe"),
     "brave":     ("start brave",                    "brave.exe"),
@@ -221,22 +365,23 @@ APPS = {
     "archivos":  ("start explorer",                 "explorer.exe"),
     "discord":   ("start discord",                  "Discord.exe"),
     "roblox":    ("start roblox",                   "RobloxPlayerBeta.exe"),
+    # Steam: el ejecutable real lleva espacio en el nombre.
     "stardew":   (r"start shell:AppsFolder\StardewValley_m5yw3agwkjkhx!StardewValley", "Stardew Valley.exe"),
     "notepad":   ("start notepad",                  "notepad.exe"),
     "calculadora": ("start calc",                   "CalculatorApp.exe"),
     "obsidian":  ("start obsidian",                 "Obsidian.exe"),
     "vscode":    ("start code",                     "Code.exe"),
-    # Configuración de Windows (store no la lista en español tampoco):
-    "settings":  ("start ms-settings:",             "SystemSettings.exe"),
-    "configuracion": ("start ms-settings:",         "SystemSettings.exe"),
-    "ajustes":   ("start ms-settings:",             "SystemSettings.exe"),
+    # Configuración de Windows: inglés y español comparten definición.
+    "settings":  _SETTINGS_APP,
+    "configuracion": _SETTINGS_APP,
+    "ajustes":   _SETTINGS_APP,
 }
 
 # --- RECORDATORIOS Y AGENDA (ronda 28, 11/10/26) ---
 # Orden de Aaron: "recuérdame X a las 6" — apuntar cosas y que Jass AVISE
 # por voz cuando vencen, TAMBIÉN MIENTRAS JUEGO. El aviso es solo audio (TTS,
 # sin robar foco, sin mover mouse/teclado), así que no interrumpe el juego.
-# El hilo 'Anunciador' (recordatorios.py) revisa cada RECORDATORIOS_INTERVALO.
+# El hilo 'Anunciador' (Tools/rmnd.py) revisa cada RECORDATORIOS_INTERVALO.
 RECORDATORIOS_ACTIVADO = True       # kill-switch: False = no arranca el anunciador
 RECORDATORIOS_FILE = BASE_DIR / "recordatorios.json"   # almacén persistente
 RECORDATORIOS_INTERVALO = 15.0      # seg. entre revisiones del anunciador
@@ -277,7 +422,32 @@ PENSAMIENTO_EN_SILENCIO = True
 PENSAMIENTO_DISYUNTIVA = True
 # Herramientas del nivel "manos": jamás en un pensamiento autónomo. Solo con
 # jefe despierto o con confirmación (_confirmacion_pendiente, Ronda 23.1).
+# Auditado contra el catálogo real de tools.py: si añades una herramienta que
+# mueve mouse/teclado/ventanas, añádela aquí también.
 PENSAMIENTO_VETO = (
     "abrir_app", "cerrar_app", "foco_ventana", "maximizar_ventana", "fullscreen",
     "escribir", "presionar", "spotify_buscar", "brave_cdp",
+    "clic_en", "clic_pos",           # mueven el mouse REAL del jefe
+    "abrir_busqueda",                # abre el navegador visible del jefe
+    "comando_powershell",            # ejecución arbitraria del sistema
 )
+
+
+# --- Carpetas de trabajo (creación garantizada) ---
+def asegurar_directorios() -> list[str]:
+    """Crea las carpetas de trabajo que el proyecto asume.
+
+    Nunca lanza: devuelve la lista de errores (vacía si todo fue bien) para
+    que el arranque pueda registrar el problema sin morir.
+    """
+    errores: list[str] = []
+    for carpeta in (AUDIO_TMP, SCRIPTS_DIR, CDP_PERFIL,
+                    SEGUNDO_CEREBRO_DIR, BUZON_DIR):
+        try:
+            Path(carpeta).mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            errores.append(f"{carpeta}: {e}")
+    return errores
+
+
+DIRECTORIOS_ERRORES = asegurar_directorios()
