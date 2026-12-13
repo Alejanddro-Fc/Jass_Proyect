@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 # --- Rutas ---
-BASE_DIR = Path(__file__).resolve().parent          # carpeta del proyecto
-PROYECTOS_DIR = BASE_DIR.parent                     # carpeta Proyectos.py
-MEMORIA_FILE = BASE_DIR / "memoria.json"            # memoria persistente
-AUDIO_TMP = BASE_DIR / "tmp_audio"                  # audios temporales de voz
+BASE_DIR = Path(__file__).resolve().parent          
+PROYECTOS_DIR = BASE_DIR.parent                     
+MEMORIA_FILE = BASE_DIR / "memoria.json"            
+AUDIO_TMP = BASE_DIR / "tmp_audio"                  
 
 
 def _primer_existente(*candidatos: Path) -> Path:
@@ -376,6 +376,12 @@ APPS = {
     "configuracion": _SETTINGS_APP,
     "ajustes":   _SETTINGS_APP,
 }
+
+# --- Registro de acciones de alto impacto (repaso 13/12/26) ---
+# Cada comando_powershell, cada archivo escrito y cada app cerrada se apunta
+# aquí: si algo cambia el sistema, queda rastro de cuándo y qué. Es solo
+# registro (no bloquea); el archivo se crea al primer uso.
+COMANDOS_LOG = BASE_DIR / "comandos.log"
 
 # --- RECORDATORIOS Y AGENDA (ronda 28, 11/10/26) ---
 # Orden de Aaron: "recuérdame X a las 6" — apuntar cosas y que Jass AVISE

@@ -12,6 +12,94 @@ import config
 from config import APPS, PROYECTOS_DIR
 
 
+# ── Ejecución de PowerShell (una sola vía, sin ventana) ───────
+def _decodificar_consola(datos: bytes) -> str:
+    """Decodifica stdout/stderr probando codificaciones REALES de Windows.
+
+    Antes se hacía utf-8 a secas pese al comentario sobre cp1252: en Windows
+    en español los acentos salían como U+FFFD. Se prueba utf-8 (lo normal, si
+    el preludio funcionó), luego cp1252 (ANSI: 'café' con 0xE9) y cp850 (OEM).
+    """
+    if not datos:
+        return ""
+    for codificacion in ("utf-8", "cp1252", "cp850"):
+        try:
+            return datos.decode(codificacion)
+        except UnicodeDecodeError:
+            continue
+    return datos.decode("utf-8", errors="replace")
+
+
+_PS_PRELUDE = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+               "$OutputEncoding=[System.Text.Encoding]::UTF8; ")
+
+
+def _ps(comando: str, timeout: float = 15,
+        cwd: Path | str | None = None) -> tuple[str, str, int]:
+    """Ejecuta PowerShell SIN ventana: (stdout, stderr, código de salida).
+
+    - -NonInteractive: jamás se queda esperando una pregunta en segundo plano.
+    - Preludio UTF-8: los acentos vuelven bien; el decodificado tiene respaldo
+      cp850/cp1252 si el comando cambia la codificación por su cuenta.
+    - cwd: carpeta de trabajo (comando_powershell la fija en PROYECTOS_DIR).
+    """
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         _PS_PRELUDE + comando],
+        capture_output=True, timeout=timeout,
+        cwd=str(cwd) if cwd else None,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return (_decodificar_consola(r.stdout),
+            _decodificar_consola(r.stderr),
+            int(r.returncode))
+
+
+def _start_windows(objetivo: str) -> None:
+    """Lanza algo por el 'start' de cmd SIN shell=True: lista de argumentos,
+    sin interpolar el objetivo dentro de una cadena de shell."""
+    objetivo = str(objetivo or "").strip()
+    if not objetivo:
+        raise ValueError("empty start target")
+    subprocess.Popen(
+        ["cmd", "/c", "start", "", objetivo], close_fds=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def _registrar(accion: str) -> None:
+    """Apunta una acción de alto impacto en config.COMANDOS_LOG (nunca falla)."""
+    try:
+        config.COMANDOS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(config.COMANDOS_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {str(accion)[:1000]}\n")
+    except Exception:
+        pass
+
+
+# Caché breve de búsquedas de Microsoft Store (Get-StartApps tarda ~1 s y en
+# una secuencia de acciones se consultaba varias veces el mismo nombre).
+_CACHE_STORE: dict[str, tuple[float, str | None]] = {}
+_CACHE_STORE_TTL = 300.0
+
+
+def _cache_store_leer(clave: str) -> tuple[str | None, bool]:
+    dato = _CACHE_STORE.get(clave)
+    if not dato:
+        return None, False
+    sello, valor = dato
+    if time.time() - sello > _CACHE_STORE_TTL:
+        _CACHE_STORE.pop(clave, None)
+        return None, False
+    return valor, True
+
+
+def _cache_store_guardar(clave: str, valor: str | None) -> None:
+    if len(_CACHE_STORE) > 50:
+        _CACHE_STORE.clear()
+    _CACHE_STORE[clave] = (time.time(), valor)
+
+
 # ── Búsqueda real de aplicaciones (ronda 8) ───────────────────
 # Orden de búsqueda: 1) menú Inicio (.lnk)  2) registro App Paths
 # 3) carpetas de instalación típicas  4) apps de la Store (Get-StartApps)
@@ -115,23 +203,29 @@ def _buscar_carpetas(nombre: str) -> str | None:
 
 def _buscar_store(nombre: str) -> str | None:
     """Busca apps instaladas como paquete (Microsoft Store) con Get-StartApps.
-    Devuelve el AppID (se lanza con 'start shell:AppsFolder\\<AppID>')."""
-    n = re.escape(_nombre_limpio(nombre))
+    Devuelve el AppID (se lanza con 'start shell:AppsFolder\\<AppID>').
+
+    El nombre se reduce a [a-z0-9] ANTES de entrar en el script: no puede
+    inyectar comillas ni código en el filtro de PowerShell. Resultado cacheado
+    5 min (Get-StartApps es lento y se consultaba en cada resolución)."""
+    n = re.sub(r"[^a-z0-9]", "", _nombre_limpio(nombre))
+    if not n:
+        return None
+    cacheado, hay_cache = _cache_store_leer(n)
+    if hay_cache:
+        return cacheado
     ps = (
         "$a = Get-StartApps | Where-Object { ($_.Name -replace '[^a-zA-Z0-9]','') "
         f"-match '^{n}' }} | Select-Object -First 1; "
         "if ($a) { Write-Output $a.AppID }"
     )
     try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True, text=True, timeout=20,
-            encoding="utf-8", errors="replace",
-        )
-        appid = (r.stdout or "").strip()
-        return appid or None
+        salida, _, _ = _ps(ps, timeout=10)
+        appid = salida.strip() or None
     except Exception:
-        return None
+        appid = None
+    _cache_store_guardar(n, appid)
+    return appid
 
 
 def _resolver_app(nombre: str) -> dict | None:
@@ -195,12 +289,14 @@ def abrir_app(nombre: str) -> str:
         if resuelta["tipo"] == "lnk":
             os.startfile(resuelta["ruta"])                       # lanza el .lnk
         elif resuelta["tipo"] == "store":
-            subprocess.Popen(f"start shell:AppsFolder\\{resuelta['ruta']}",
-                             shell=True, close_fds=True)
+            _start_windows(f"shell:AppsFolder\\{resuelta['ruta']}")
         elif resuelta["tipo"] == "exe":
             subprocess.Popen([resuelta["ruta"]], close_fds=True)  # el .exe real
-        else:  # "start" (App Paths clásico)
-            subprocess.Popen(resuelta["ruta"], shell=True, close_fds=True)
+        else:  # "start" (App Paths clásico): se quita el 'start ' del comando
+            objetivo = re.sub(r"^start\s+", "", resuelta["ruta"],
+                              flags=re.I).strip()
+            _start_windows(objetivo)
+        _registrar(f"abrir_app({nombre})")
         return f"Opened {nombre}."
     except Exception as e:
         return f"Couldn't open {nombre}: {e}"
@@ -227,21 +323,44 @@ def _exe_proceso(nombre: str) -> str | None:
 
 
 def cerrar_app(nombre: str) -> str:
-    """Cierra una app (taskkill sobre el nombre de proceso real)."""
-    exe = _exe_proceso(nombre)
-    if not exe:
+    """Cierra una app (taskkill sobre el nombre de proceso real).
+
+    taskkill va por LISTA de argumentos (sin shell=True): el nombre del .exe
+    no se interpola dentro de una cadena de comandos."""
+    exe = str(_exe_proceso(nombre) or "")
+    if not exe or '"' in exe or "\n" in exe:
         return f"Unknown app '{nombre}'."
+    base = re.sub(r"[^a-z0-9]+", "", nombre)
+    candidatos = [exe]
+    if base and f"{base}.exe".lower() != exe.lower():
+        candidatos.append(f"{base}.exe")
     try:
-        r = subprocess.run(
-            f'taskkill /f /im "{exe}"', shell=True,
-            capture_output=True, timeout=10,
-        )
-        # Si el .exe no matchea (apps Store con proceso distinto), prueba el nombre
-        if r.returncode != 0:
-            base = re.sub(r"[^a-z0-9]+", "", nombre)
-            subprocess.run(f'taskkill /f /im "{base}.exe"', shell=True,
-                           capture_output=True, timeout=10)
-        return f"Closed {nombre}."
+        cerrada = False
+        ultimo_error = ""
+        for proceso in candidatos:
+            r = subprocess.run(
+                ["taskkill", "/f", "/im", proceso],
+                capture_output=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if r.returncode == 0:
+                cerrada = True
+                break
+            crudo = r.stderr or b""
+            ultimo_error = (_decodificar_consola(crudo)
+                            if isinstance(crudo, bytes) else str(crudo)).strip()
+        _registrar(f"cerrar_app({nombre}) -> {exe} "
+                   f"({'cerrada' if cerrada else 'no estaba abierta'})")
+        if cerrada:
+            return f"Closed {nombre}."
+        # taskkill 128 / "not found" = no estaba corriendo; otra cosa = un
+        # problema real (permisos...). Antes se respondía "Closed" siempre,
+        # aunque no se hubiera cerrado nada.
+        bajo = ultimo_error.lower()
+        if (not ultimo_error or "not found" in bajo or "no se" in bajo
+                or "no existe" in bajo):
+            return f"{nombre} wasn't running."
+        return f"Couldn't close {nombre}: {ultimo_error[:200]}"
     except Exception as e:
         return f"Couldn't close {nombre}: {e}"
 
@@ -277,16 +396,12 @@ def abrir_busqueda(consulta: str) -> str:
         return "Format error: tell me what to search for."
     url = _busqueda_url(q)
     try:
-        # CREATE_NO_WINDOW: sin consola parpadeando. Start-Process usa el
-        # navegador por defecto (ShellExecute) — un solo salto, rápido.
-        subprocess.Popen(
-            ["powershell", "-NoProfile", "-Command", f"Start-Process '{url}'"],
-            close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        # ShellExecute directo: abre el navegador por defecto en un salto, sin
+        # lanzar PowerShell para algo que Windows ya sabe hacer.
+        os.startfile(url)
     except Exception as e:
-        # Respaldo: abrir con el shell directo (mismo ShellExecute, sin python-ps)
         try:
-            os.startfile(url)
+            _start_windows(url)          # respaldo: 'start' por lista, sin shell
         except Exception:
             return f"Couldn't open the search: {e}"
     return f"Opened the browser on the search results for '{q}'."
@@ -370,19 +485,19 @@ def _main_window_handle(nombre: str) -> int | None:
     exe = _exe_proceso(nombre)
     if not exe:
         return None
-    proceso = Path(exe).stem
+    # Sin rutas ni caracteres raros: el nombre del proceso se interpola en un
+    # script de PowerShell, así que se reduce a lo que un .exe puede tener.
+    proceso = re.sub(r"[^A-Za-z0-9._-]", "", Path(exe).stem)
+    if not proceso:
+        return None
     ps = (
         "$p = Get-Process -Name '" + proceso + "' -ErrorAction SilentlyContinue "
         "| Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; "
         "if ($p) { Write-Output $p.MainWindowHandle }"
     )
     try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True, text=True, timeout=15,
-            encoding="utf-8", errors="replace",
-        )
-        handle = (r.stdout or "").strip()
+        salida, _, _ = _ps(ps, timeout=10)
+        handle = salida.strip()
         return int(handle) if handle else None
     except Exception:
         return None
@@ -567,14 +682,19 @@ def clic_pos(argumento: str) -> str:
 
 
 def _copiar_al_portapapeles(texto: str) -> bool:
-    """Copia texto al portapapeles de Windows (PowerShell Set-Clipboard,
-    sin dependencias). Devuelve True si pudo."""
+    """Copia texto al portapapeles de Windows (PowerShell Set-Clipboard).
+
+    El texto viaja por STDIN, no interpolado en el comando: comillas, saltos
+    de línea o backticks ya no pueden romper (ni alterar) el script.
+    """
     try:
-        esc = texto.replace("'", "''")
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             f"Set-Clipboard -Value '{esc}'"],
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::InputEncoding=[Text.Encoding]::UTF8; "
+             "$t=[Console]::In.ReadToEnd(); Set-Clipboard -Value $t"],
+            input=str(texto).encode("utf-8"),
             capture_output=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return r.returncode == 0
     except Exception:
@@ -619,28 +739,33 @@ def comando_powershell(comando: str) -> str:
     REAL COMMAND EXECUTION ON YOUR PC.
     Runs in the project root (Proyectos.py), so relative paths work there.
     Useful for system tasks (now with full file/permission control).
+
+    Queda apuntado en config.COMANDOS_LOG (acciones de alto impacto) y su
+    salida se decodifica con la codificación real de la consola.
     """
     if not comando or len(comando) > 500:
         return "Empty or too long command."
+    _registrar(f"comando_powershell: {comando}")
     try:
-        # text=False + manual decode: tolerates PowerShell's cp1252 output
-        # (Spanish Windows) without breaking on odd characters.
-        # cwd = PROYECTOS_DIR: relative paths land in the project folder.
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", comando],
-            capture_output=True, timeout=60, cwd=str(PROYECTOS_DIR),
-        )
-        salida = (r.stdout or b"").decode("utf-8", errors="replace").strip()
-        error = (r.stderr or b"").decode("utf-8", errors="replace").strip()
+        # cwd = PROYECTOS_DIR: las rutas relativas caen en la carpeta proyecto.
+        salida, error, codigo = _ps(comando, timeout=60, cwd=PROYECTOS_DIR)
+        salida, error = salida.strip(), error.strip()
         if salida:
             return f"Output: {salida[:300]}"
-        if r.returncode != 0 and error:
+        if codigo != 0 and error:
             return f"Error: {error[:300]}"
         return "Command executed with no output."
     except subprocess.TimeoutExpired:
         return "The command timed out after 60 seconds."
     except Exception as e:
         return f"I couldn't run it: {e}"
+
+
+# Nombres de dispositivo reservados por Windows: escribir en ellos no crea
+# un archivo normal (CON/NUL apuntan a dispositivos), así que se rechazan.
+_NOMBRES_RESERVADOS = {"con", "prn", "aux", "nul",
+                       *(f"com{i}" for i in range(1, 10)),
+                       *(f"lpt{i}" for i in range(1, 10))}
 
 
 def guardar_archivo(argumento: str) -> str:
@@ -650,6 +775,10 @@ def guardar_archivo(argumento: str) -> str:
     Relative names are saved in the project root (Proyectos.py).
     If the brain invents 'C:\\Proyectos.py\\...' (which doesn't exist), it is
     remapped to the real project root automatically.
+
+    Endurecido (repaso 13/12/26): nunca escribe sobre una carpeta, ni en una
+    ruta sin nombre de archivo, ni en un nombre reservado de Windows (CON, NUL,
+    COM1...); expande '~', rechaza caracteres inválidos y avisa si sobrescribe.
     """
     if not argumento or "|" not in argumento:
         return ("Format error: use 'file_name.txt | content'. "
@@ -658,20 +787,37 @@ def guardar_archivo(argumento: str) -> str:
     nombre = nombre.strip().strip('"').strip("'")
     if not nombre:
         return "Format error: missing file name."
-    ruta = Path(nombre)
+    ruta = Path(nombre).expanduser()
     bajo = str(ruta).lower()
     if "proyectos.py" in bajo and not ruta.exists():
         # Ruta inventada del tipo C:\Proyectos.py\archivo -> reencaminar al real
         resto = bajo.split("proyectos.py", 1)[1].strip("\\/")
-        ruta = PROYECTOS_DIR / resto if resto else PROYECTOS_DIR
+        if not resto:
+            # Antes quedaba ruta = PROYECTOS_DIR y write_text() reventaba con
+            # IsADirectoryError; ahora se dice que falta el nombre del archivo.
+            return ("Format error: missing file name (the path ended at "
+                    "'Proyectos.py', so there is no file to write).")
+        ruta = PROYECTOS_DIR / resto
     elif not ruta.is_absolute():
         ruta = PROYECTOS_DIR / ruta
+    if str(ruta).endswith(("\\", "/")) or not ruta.name:
+        return f"Error: '{ruta}' has no file name."
+    if any(c in str(ruta) for c in ("\x00", "\n", "\r")):
+        return "Error: the file name contains invalid characters."
+    if ruta.stem.lower() in _NOMBRES_RESERVADOS:
+        return (f"Error: '{ruta.name}' is a reserved Windows device name; "
+                "choose another file name.")
+    if ruta.exists() and ruta.is_dir():
+        return f"Error: '{ruta}' is a directory, not a file."
+    existia = ruta.exists()
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text(contenido.strip(), encoding="utf-8")
     except Exception as e:
         return f"Couldn't save {ruta}: {e}"
-    return f"Saved file: {ruta}"
+    _registrar(f"guardar_archivo: {ruta} "
+               f"({'sobrescrito' if existia else 'nuevo'})")
+    return f"{'Overwrote' if existia else 'Saved'} file: {ruta}"
 
 
 if __name__ == "__main__":
