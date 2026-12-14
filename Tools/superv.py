@@ -13,11 +13,12 @@ MAX_REINICIOS_SEGUIDOS = 5
 
 
 def _anotar_en_memoria(mensaje: str) -> None:
-    """Deja el fallo en la memoria de Jass, no solo en un log de texto."""
+    """Deja el fallo en la memoria de Jass (instancia propia)."""
     try:
         sys.path.insert(0, RAIZ)
-        import mem as memoria
-        memoria.agregar("assistant", mensaje, accion="crash de Jass")
+        import mem
+        m = mem.Memoria()
+        m.agregar("system", mensaje, accion="supervisor")
     except Exception:
         pass  # la memoria es un lujo; el log ya está escrito
 
@@ -44,24 +45,50 @@ def _registrar_salida(code: int) -> None:
 
 
 def main() -> int:
-    argumentos = sys.argv[1:]
+    argumentos = list(sys.argv[1:])
     max_reinicios = MAX_REINICIOS_SEGUIDOS
-    if "--max-reinicios" in argumentos:
-        i = argumentos.index("--max-reinicios")
-        max_reinicios = int(argumentos[i + 1])
-        del argumentos[i:i + 2]
+    # Parsear --max-reinicios (soporta --max-reinicios 5 o --max-reinicios=5)
+    i = 0
+    while i < len(argumentos):
+        arg = argumentos[i]
+        if arg == "--max-reinicios":
+            if i + 1 >= len(argumentos):
+                print("[supervisor] Error: --max-reinicios requiere un número.", file=sys.stderr)
+                return 1
+            try:
+                max_reinicios = int(argumentos[i + 1])
+            except ValueError:
+                print(f"[supervisor] Error: --max-reinicios debe ser entero, got '{argumentos[i + 1]}'", file=sys.stderr)
+                return 1
+            if max_reinicios < 0:
+                max_reinicios = 0
+            del argumentos[i:i + 2]
+            continue
+        if arg.startswith("--max-reinicios="):
+            try:
+                max_reinicios = int(arg.split("=", 1)[1])
+            except ValueError:
+                print("[supervisor] Error: valor inválido en --max-reinicios=...", file=sys.stderr)
+                return 1
+            if max_reinicios < 0:
+                max_reinicios = 0
+            del argumentos[i]
+            continue
+        i += 1
 
     comando = [sys.executable, os.path.join(RAIZ, "jass.py")] + argumentos
     print(f"[supervisor] arrancando: {' '.join(comando)}")
     reinicios = 0
+    umbral_estable = 60.0  # si corrió >= 60s, resetear contador de caídas seguidas
 
     while True:
+        t0 = time.time()
         try:
             proceso = subprocess.run(comando, cwd=RAIZ)
         except KeyboardInterrupt:
             print("\n[supervisor] interrumpido por el jefe.")
             return 0
-        except Exception as e:          # p.ej. el hijo ni siquiera arranca
+        except Exception as e:
             reinicios += 1
             print(f"[supervisor] no pude arrancar a Jass: {e}")
             _registrar_crash(comando, e)
@@ -72,10 +99,13 @@ def main() -> int:
             time.sleep(PAUSA_REINICIO)
             continue
 
+        duracion = time.time() - t0
         if proceso.returncode == 0:
             print("[supervisor] Jass terminó bien.")
             return 0
-
+        # Si estuvo estable un tiempo, no cuenta como "racha" de caídas
+        if duracion >= umbral_estable:
+            reinicios = 0
         reinicios += 1
         print(f"[supervisor] Jass murió con código {proceso.returncode}. "
               f"Traceback en {LOG}")
