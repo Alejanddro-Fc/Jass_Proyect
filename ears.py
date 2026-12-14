@@ -4,9 +4,7 @@
 # Continuous listening: waits for speech and stops after silence; returns None if not understood
 # (keeps listening). Returns TECLADO sentinel if the user typed in console.
 
-import io
 import time
-import wave
 
 import numpy as np
 
@@ -18,7 +16,6 @@ from config import (
     OIDOS_UMBRAL,
     OIDOS_MARGEN,
     OIDOS_HISTERESIS,
-    OIDOS_TIMEOUT_RED,
     OIDOS_MAX_FALLOS,
     OIDOS_ESPERA_FALLO,
 )
@@ -220,45 +217,37 @@ def _grabar(al_voz=None, max_seg=None):
     return clip
 
 
+_whisper_model = None
+
+
 def _reconocer(clip: np.ndarray) -> str | None:
-    """Convierte el audio a texto usando SpeechRecognition + Google."""
-    print("[oidos] Reconociendo audio... (puede tardar unos segundos)")
+    """Convierte el audio a texto usando Whisper (openai-whisper, local)."""
+    global _whisper_model
+    print("[oidos] Reconociendo audio con Whisper... (puede tardar unos segundos)")
     try:
-        import speech_recognition as sr
+        import whisper
     except ImportError:
-        print("[oidos] Falta SpeechRecognition (pip install SpeechRecognition).")
+        print("[oidos] Falta whisper (pip install openai-whisper).")
         return None
-
-    # Escribir wav en memoria
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)  # int16
-        w.setframerate(RATE)
-        w.writeframes(clip.tobytes())
-    buf.seek(0)
-
-    r = sr.Recognizer()
     try:
-        with sr.AudioFile(buf) as fuente:
-            audio = r.record(fuente)
+        if _whisper_model is None:
+            print("[oidos] Cargando modelo Whisper (base)...")
+            _whisper_model = whisper.load_model("base")
+        audio = clip.astype(np.float32) / 32768.0
+        lang = "es"
         try:
-            # Desde SpeechRecognition 3.x: operation_timeout es el tope de red.
-            texto = r.recognize_google(audio, language=IDIOMA_ESCUCHA,
-                                       operation_timeout=OIDOS_TIMEOUT_RED)
-        except TypeError:
-            # Versión vieja sin el parámetro: se llama igual (riesgo aceptado).
-            texto = r.recognize_google(audio, language=IDIOMA_ESCUCHA)
+            lang = IDIOMA_ESCUCHA.split("-")[0].lower() if IDIOMA_ESCUCHA else "es"
+        except Exception:
+            pass
+        result = _whisper_model.transcribe(audio, language=lang, fp16=False)
+        texto = (result.get("text") or "").strip()
+        if not texto:
+            print("[oidos] No te entendí (sigo escuchando).")
+            return None
         print(f"[oidos] Dijiste: {texto}")
-        return texto.strip() or None
-    except sr.UnknownValueError:
-        print("[oidos] No te entendí (sigo escuchando).")
-        return None
-    except sr.RequestError as e:
-        print(f"[oidos] Error de conexión con Google: {e}")
-        return None
+        return texto
     except Exception as e:
-        print(f"[oidos] Error inesperado: {e}")
+        print(f"[oidos] Error en Whisper: {e}")
         return None
 
 

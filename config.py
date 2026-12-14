@@ -163,14 +163,10 @@ DASHSCOPE_SAMPLE_RATE = 24000
 
 # --- Oídos (entrada) ---
 IDIOMA_ESCUCHA = "es-MX"
-SEGUNDOS_ESCUCHA = 0          # 0 = escucha continua (corta solo por silencio)
-SEGUNDOS_SILENCIO = 2
-OIDOS_UMBRAL = 380
-OIDOS_MARGEN = 360
-# Tope DURO de una frase (segundos) por si el micro se queda "oído" (ruido
-# constante, ventilador, tele). 0 = sin tope. Antes había un 45 escondido en
-# ears.py que contradecía el docstring de _grabar(); ahora es explícito aquí.
-# 120 s son ~3.8 MB de int16 a 16 kHz: holgado y sin riesgo de memoria.
+SEGUNDOS_ESCUCHA = 0          # 0 = continuous listening
+SEGUNDOS_SILENCIO = 0.7        # Default: 2
+OIDOS_UMBRAL = 480  # Default: 180
+OIDOS_MARGEN = 460  # Default: 160
 SEGUNDOS_MAX_GRABACION = 120
 # Histéresis del corte: mientras hablas, el silencio se mide contra un umbral
 # MÁS BAJO (umbral * esto) y no contra el de arranque. Así una pausa breve
