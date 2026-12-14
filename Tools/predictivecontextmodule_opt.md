@@ -57,7 +57,7 @@ Toda predicción se clasifica antes de actuar:
 | Nivel | Ejemplos | ¿Se ejecuta solo? | Requisitos |
 | --- | --- | --- | --- |
 | **A** | abrir una nota/archivo ya usado, arrancar el dev server local, pre-cargar una plantilla | Sí | app en reposo (>10 min sin INPUT), no gaming/fullscreen/vídeo, dedupe + cooldown 30 min + presupuesto 3/h, score ≥ 0.92 |
-| **B** | abrir VS Code con un proyecto, preparar entorno | No — solo escribe la sugerencia en el log/buzón | score ≥ 0.85 |
+| **B** | abrir VS Code con un proyecto, preparar entorno | No — solo escribe la sugerencia en el log | score ≥ 0.85 |
 | **C** | clic, teclado, enviar mensajes, instalar, gastar, borrar | **Nunca** | — |
 
 **Regla "no molestar":** foco en juego, fullscreen, videollamada o película →

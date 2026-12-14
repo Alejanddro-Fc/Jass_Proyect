@@ -247,7 +247,6 @@ VERIFICAR_VISUAL_OMITIR = {
     "recordar", "ver_agenda", "cancelar_recordatorio",  # ronda 28: agenda (no cambian pantalla)
     "brave_cdp",                         # ronda 16: controla su pestaña, no tu monitor
     "ejecutar_python", "consultar_scripts", "ver_ventanas",  # ronda 17: no cambian tu pantalla
-    "leer_buzon", "responder_buzon", "proponer_copilot",        # ronda 18: buzón con Copilot
     "buscar_archivos",            # ronda 24: busca en discos, no cambia la pantalla
 }
 
@@ -280,17 +279,6 @@ CDP_PERFIL = BASE_DIR / "cdp_perfil"   # perfil dedicado (no toca el tuyo)
 # SOLUCIONES: cada script ejecutado queda aquí, y 'consultar_scripts' le
 # ayuda a reutilizar lo que ya aprendió en vez de re-inventarlo.
 SCRIPTS_DIR = BASE_DIR / "scripts_generados"
-
-# --- Buzón de colaboración Jass ↔ Copilot (ronda 18, 25/09/26) ---
-# El asistente del vault (Copilot) y Jass trabajan juntos por un ARCHIVO
-# COMPARTIDO: líneas de órdenes/resultados con formato fijo:
-#   [pendiente] fecha | ID | para: jass|copilot | Orden
-#   [hecho]     fecha | ID | para: jass|copilot | Orden | Respuesta
-# Jass lee con 'leer_buzon', responde con 'responder_buzon' y deja
-# tareas para Copilot con 'proponer_copilot'. Copilot (yo) escribe y lee
-# el mismo archivo desde el vault.
-BUZON_DIR = VAULT_DIR / "Jass-Copilot"
-BUZON_FILE = BUZON_DIR / "Buzon.md"
 
 # --- Resumen por voz de investigaciones (ronda 10, 20/09/26) ---
 # Herramientas de INFORMACIÓN: cuando se usan, el resumen final hablado es un
@@ -448,7 +436,7 @@ def asegurar_directorios() -> list[str]:
     """
     errores: list[str] = []
     for carpeta in (AUDIO_TMP, SCRIPTS_DIR, CDP_PERFIL,
-                    SEGUNDO_CEREBRO_DIR, BUZON_DIR):
+                    SEGUNDO_CEREBRO_DIR):
         try:
             Path(carpeta).mkdir(parents=True, exist_ok=True)
         except OSError as e:

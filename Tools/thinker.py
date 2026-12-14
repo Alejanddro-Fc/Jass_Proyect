@@ -5,7 +5,6 @@ import hashlib
 import re
 import threading
 import time
-from pathlib import Path
 
 import config
 
@@ -316,7 +315,7 @@ class Pensador:
 
     def _proximo_tema(self) -> str | None:
         """Índice de bucles abiertos. No se inventa curiosidad: se leen los
-        hilos sin cerrar (recordatorios vencidos, buzón, memoria). Evita
+        hilos sin cerrar (recordatorios vencidos, memoria). Evita
         repetir el mismo tema durante PENSAMIENTO_COOLDOWN * 12."""
         for tema in self._temas_abiertos():
             h = hashlib.sha1(tema.encode("utf-8", "ignore")).hexdigest()[:12]
@@ -343,24 +342,7 @@ class Pensador:
         except Exception:
             pass
 
-        # 2) Buzón con entradas [pendiente] dirigidas a Jass.
-        try:
-            ruta = Path(config.BUZON_FILE)
-            if ruta.exists():
-                lineas = ruta.read_text(encoding="utf-8",
-                                        errors="replace").splitlines()
-                pend = [l for l in lineas
-                        if "[pendiente]" in l.lower()
-                        and ("js-" in l.lower() or "para: jass" in l.lower())]
-                if pend:
-                    temas.append(
-                        f"El buzón tiene {len(pend)} entrada(s) [pendiente] sin "
-                        f"responder. Léelas y decide si hay algo que hacer: "
-                        f"{pend[0][:200]}")
-        except Exception:
-            pass
-
-        # 3) Memoria reciente: ¿quedó algo empezado y sin cerrar?
+        # 2) Memoria reciente: ¿quedó algo empezado y sin cerrar?
         try:
             if self._memoria is not None:
                 ctx = self._memoria.contexto()
