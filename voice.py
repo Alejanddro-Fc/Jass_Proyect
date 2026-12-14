@@ -26,24 +26,24 @@ def _sin_sir(texto: str) -> str:
 
 
 def _limpiar_texto_hablado(texto: str) -> str:
-    """Ronda 13 (23/09/26): deja el texto listo para el TTS.
-    - Quita markdown que el cerebro a veces mete ('*Titulo*' se leía como
-      'star Titulo star', '**negrita**', `codigo`, # encabezado, > cita)
-    - Colapsa '...'/'…' y espacios/saltos de línea (edge-tts hace pausas
-      largas ahí) — eso es lo que más ralentiza la voz.
-    Ronda 19: normaliza 'sir' → 'boss' (el jefe no es 'sir').
-    Devuelve una sola línea limpia (los guiones bajos se respetan: son parte
-    de nombres reales de archivos)."""
     t = texto
-    t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)   # bloques de código
-    t = re.sub(r"`+", "", t)                              # backticks sueltos
-    t = re.sub(r"\*+", "", t)                             # asteriscos (cursiva/negrita)
-    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)               # encabezados markdown
-    t = re.sub(r"(?m)^\s*>\s*", "", t)                    # citas
-    t = re.sub(r"[…]{2,}", ".", t)                        # elipsis unicode
-    t = re.sub(r"\.{2,}", ".", t)                         # puntos repetidos
-    t = re.sub(r"\s+", " ", t)                            # espacios, tabulaciones y nuevas líneas
+    t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
+    t = re.sub(r"`+", "", t)
+    t = re.sub(r"\*+", "", t)
+    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
+    t = re.sub(r"(?m)^\s*>\s*", "", t)
+    t = re.sub(r"[…]{2,}", ".", t)
+    t = re.sub(r"\.{2,}", ".", t)
+    t = re.sub(r"\s+", " ", t)
     return _sin_sir(t).strip()
+
+
+def _dividir_por_puntos(texto: str) -> list[str]:
+    """Divide texto en fragmentos por '.' para síntesis en pipeline."""
+    partes = [p.strip() for p in texto.split(".") if p.strip()]
+    if len(partes) <= 1:
+        return [texto.strip()] if texto.strip() else []
+    return [p + "." for p in partes]
 
 
 _repro_lock = threading.Lock()
@@ -207,35 +207,13 @@ def _limpiar_audios_antiguos(umbral_seg: float = 10.0):
                 pass
 
 
-def hablar(texto: str, sincrono: bool = True) -> str:
-    """
-    Convierte texto a audio y lo reproduce.
-    - Usa DashScope (voz "Ryan") si hay key; si falla, edge-tts.
-    - sincrono=True: espera a que termine el audio (normal)
-    - sincrono=False: devuelve ya (para no bloquear el loop si quieres fluidez)
-    Devuelve mensaje de estado.
-    """
-    if not config.HABLAR:
-        return "[voz desactivada en config]"
-    if not texto or not texto.strip():
-        return ""
-
-    texto = _limpiar_texto_hablado(texto)   # Ronda 13: fuera markdown y pausas
-    if not texto:
-        return ""
-
+def _sintetizar_parte(texto_parte: str) -> Path | None:
     config.AUDIO_TMP.mkdir(parents=True, exist_ok=True)
-    # En modo async no limpiamos para no borrar archivos que puedan estar sonando en otro hilo
-    if sincrono:
-        _limpiar_audios_antiguos(umbral_seg=10.0)
-
-    # Cadena de motores: intenta el configurado primero, luego el otro
     motor_cfg = (getattr(config, "VOZ_MOTOR", "dashscope") or "dashscope").lower().strip()
     if motor_cfg not in ("dashscope", "edge"):
         motor_cfg = "dashscope"
     motores = [motor_cfg]
     motores.append("edge" if motor_cfg == "dashscope" else "dashscope")
-
     error = ""
     ruta = None
     for motor in motores:
@@ -243,30 +221,62 @@ def hablar(texto: str, sincrono: bool = True) -> str:
             if not config.DASHSCOPE_API_KEY:
                 error = "sin DASHSCOPE_API_KEY en .env"
                 continue
-            ruta = _ruta_unica("wav")       # Ronda 31: nombre único por frase
-            error = _sintetizar_dashscope(texto, ruta)
-        else:  # edge-tts
-            ruta = _ruta_unica("mp3")       # Ronda 31: nombre único por frase
-            error = _sintetizar_edge(texto, ruta)
-
-        # Éxito = sin error Y con archivo real (edge-tts a veces deja 0 bytes)
-        if not error and ruta.exists() and ruta.stat().st_size > 0:
-            break
+            ruta = _ruta_unica("wav")
+            error = _sintetizar_dashscope(texto_parte, ruta)
+        else:
+            ruta = _ruta_unica("mp3")
+            error = _sintetizar_edge(texto_parte, ruta)
+        if not error and ruta and ruta.exists() and ruta.stat().st_size > 0:
+            return ruta
         if not error:
             error = "el TTS generó un archivo vacío"
         print(f"[voz] {motor} sin audio ({error}) -> siguiente motor")
         ruta = None
+    return None
 
-    if ruta is None:
-        return f"No pude generar la voz: {error}"
 
-    print(f"[voz] {texto[:80]}")
-
-    if sincrono:
+def _hablar_sync(texto: str) -> str:
+    texto = _limpiar_texto_hablado(texto)
+    if not texto:
+        return ""
+    _limpiar_audios_antiguos(umbral_seg=10.0)
+    partes = _dividir_por_puntos(texto)
+    if len(partes) <= 1:
+        ruta = _sintetizar_parte(texto)
+        if ruta is None:
+            return "No pude generar la voz."
+        print(f"[voz] {texto[:80]}")
         _reproducir_audio(ruta)
-    else:
-        import threading
-        threading.Thread(target=_reproducir_audio, args=(ruta,), daemon=True).start()
+        return "Ok."
+    ruta_actual = _sintetizar_parte(partes[0])
+    if ruta_actual is None:
+        return "No pude generar la voz."
+    print(f"[voz-fragmentado] {len(partes)} partes")
+    for i in range(1, len(partes)):
+        resultado = [None]
+        def _sint_next(idx=i):
+            resultado[0] = _sintetizar_parte(partes[idx])
+        t = threading.Thread(target=_sint_next, daemon=True)
+        t.start()
+        _reproducir_audio(ruta_actual)
+        t.join()
+        ruta_actual = resultado[0]
+        if ruta_actual is None:
+            print(f"[voz] falló parte {i+1}, deteniendo fragmentado.")
+            break
+    if ruta_actual is not None:
+        _reproducir_audio(ruta_actual)
+    return "Ok."
+
+
+def hablar(texto: str, sincrono: bool = True) -> str:
+    if not config.HABLAR:
+        return "[voz desactivada en config]"
+    if not texto or not texto.strip():
+        return ""
+    if sincrono:
+        return _hablar_sync(texto)
+    threading.Thread(target=_hablar_sync, args=(texto,), daemon=True).start()
     return "Ok."
 
 

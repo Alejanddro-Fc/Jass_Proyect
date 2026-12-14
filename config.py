@@ -151,8 +151,8 @@ MEMORIA_MIN_PARA_RESUMIR = 30
 # --- Voz (salida) ---
 VOZ_MOTOR = "edge"
 VOZ_NOMBRE = "en-GB-RyanNeural"
-VOZ_VELOCIDAD = "+15%"
-VOZ_VOLUMEN = 0.7
+VOZ_VELOCIDAD = "+1%"
+VOZ_VOLUMEN = 0.7  # Default = 1.0
 HABLAR = True
 
 # DashScope (Qwen3-TTS)
@@ -164,9 +164,9 @@ DASHSCOPE_SAMPLE_RATE = 24000
 # --- Oídos (entrada) ---
 IDIOMA_ESCUCHA = "es-MX"
 SEGUNDOS_ESCUCHA = 0          # 0 = continuous listening
-SEGUNDOS_SILENCIO = 0.7        # Default: 2
-OIDOS_UMBRAL = 480  # Default: 180
-OIDOS_MARGEN = 460  # Default: 160
+SEGUNDOS_SILENCIO = 0.7        # Default = 2
+OIDOS_UMBRAL = 480  # Default = 180
+OIDOS_MARGEN = 460  # Default = 160
 SEGUNDOS_MAX_GRABACION = 120
 # Histéresis del corte: mientras hablas, el silencio se mide contra un umbral
 # MÁS BAJO (umbral * esto) y no contra el de arranque. Así una pausa breve
@@ -203,7 +203,7 @@ SILENCIO_ACTIVAR = (
 # Ronda 32 (13/10/26): el reconocimiento de voz a veces transcribe "Jass" como
 # "Jazz" u otras variantes, y entonces NO despertaba del modo silencio. Se
 # aceptan los homófonos habituales (se comparan en minúsculas y sin acentos).
-SILENCIO_DESPERTAR = ("jass", "jazz", "jas", "jhas", "jasz", "yass")
+SILENCIO_DESPERTAR = ("jass", "jazz", "jas", "jhas", "jasz", "yass", "just", "jeff", "yos")
 # Ronda 27.1 (11/10/26): al ENTRAR en silencio Jass NO debe responder por voz.
 # Si le pides silencio y te contesta, no es silencio. Déjalo en False; ponlo en
 # True si algún día prefieres que te confirme hablando.
