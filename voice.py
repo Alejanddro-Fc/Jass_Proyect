@@ -2,9 +2,12 @@
 # Default engine: DashScope (Qwen3-TTS, voice "Ryan"); automatic fallback to edge-tts if unavailable.
 # Audio is synthesized in the cloud; local machine only plays it.
 
+import asyncio
 import base64
 import json
+import re
 import threading
+import time
 import wave
 from pathlib import Path
 import config
@@ -19,7 +22,6 @@ def _sin_sir(texto: str) -> str:
     sir.'). Aquí se normaliza ANTES de hablar y de imprimir: 'sir' suelto
     (como palabra) pasa a 'boss'. No toca palabras que solo contengan 'sir'
     (deseo, siren, etc.) porque exige límites de palabra."""
-    import re
     return re.sub(r"\bsir\b", "boss", texto or "", flags=re.IGNORECASE)
 
 
@@ -32,7 +34,6 @@ def _limpiar_texto_hablado(texto: str) -> str:
     Ronda 19: normaliza 'sir' → 'boss' (el jefe no es 'sir').
     Devuelve una sola línea limpia (los guiones bajos se respetan: son parte
     de nombres reales de archivos)."""
-    import re
     t = texto
     t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)   # bloques de código
     t = re.sub(r"`+", "", t)                              # backticks sueltos
@@ -48,36 +49,34 @@ def _limpiar_texto_hablado(texto: str) -> str:
 _repro_lock = threading.Lock()
 _mixer_iniciado = False
 
+
+def _run_async(coro_factory):
+    """Ejecuta una corrutina de forma segura incluso si ya hay un event loop en el hilo."""
+    try:
+        return asyncio.run(coro_factory())
+    except RuntimeError as e:
+        if "running event loop" in str(e).lower():
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                return ex.submit(lambda: asyncio.run(coro_factory())).result()
+        raise
+
 def _reproducir_audio(ruta: Path):
     """Reproduce un wav/mp3 con pygame (ya instalado en tu env).
     Ronda 34 (18/10/26): arreglado el 'Audio device hasn't been opened'.
-    Causa: dos hilos (voz del chat + recordatorio/pensador) llamando a
-    _reproducir_audio a la vez; uno hacía pygame.mixer.quit() mientras el
-    otro estaba en music.play(). Además, import pygame desde varios hilos
-    a la vez provoca _DeadlockError de importlib, por eso el import es a
-    nivel de módulo (hilo principal).
-    Solución: (1) lock que serializa todas las reproducciones;
-    (2) el mixer se inicializa UNA sola vez y ya NO se cierra con
-    quit() — cerrar y reabrir el dispositivo de audio desde hilos
-    distintos provoca access violation (0xC0000005) al salir en Windows.
-    El handle del archivo se libera igual con music.unload() (motivo
-    original del quit en Ronda 31)."""
+    Solución: lock serializa reproducciones; mixer inicializado una vez y no se cierra (quit)
+    para evitar access violation en Windows entre hilos."""
     global _mixer_iniciado
     with _repro_lock:
         if not _mixer_iniciado or not pygame.mixer.get_init():
             pygame.mixer.init()
             _mixer_iniciado = True
-        # Detener música previa para no solaparse
         pygame.mixer.music.stop()
         pygame.mixer.music.load(str(ruta))
-        pygame.mixer.music.set_volume(config.VOZ_VOLUMEN)   # Ronda 12: -30%
+        pygame.mixer.music.set_volume(config.VOZ_VOLUMEN)
         pygame.mixer.music.play()
         while pygame.mixer.music.get_busy():
-            import time
             time.sleep(0.05)
-        # Ronda 31 (13/10/26): liberar EXPLÍCITAMENTE el archivo después de
-        # sonar. En Windows, sin unload el TTS no puede volver a escribir
-        # (Errno 13 / Permission denied). El mixer queda abierto (Ronda 34).
         pygame.mixer.music.stop()
         try:
             pygame.mixer.music.unload()
@@ -156,8 +155,12 @@ async def _sintetizar_dashscope_async(texto: str, ruta: Path) -> str:
                 resp = await http_client.get(audio_url)
                 if resp.status_code != 200:
                     return f"DashScope descarga {resp.status_code}"
-                if len(resp.content) < 44:   # menos que la cabecera WAV
+                if len(resp.content) < 44:
                     return "DashScope audio vacío"
+                if len(resp.content) > 20 * 1024 * 1024:
+                    return "DashScope audio demasiado grande"
+                if resp.content[:4] != b"RIFF":
+                    return "DashScope no devolvió un WAV válido"
                 ruta.write_bytes(resp.content)
                 return ""
     except Exception as e:
@@ -167,8 +170,7 @@ async def _sintetizar_dashscope_async(texto: str, ruta: Path) -> str:
 
 
 def _sintetizar_dashscope(texto: str, ruta: Path) -> str:
-    import asyncio
-    return asyncio.run(_sintetizar_dashscope_async(texto, ruta))
+    return _run_async(lambda: _sintetizar_dashscope_async(texto, ruta))
 
 
 # ── Motor 2: edge-tts (fallback gratis) ───────────────────────────────────
@@ -180,31 +182,26 @@ def _sintetizar_edge(texto: str, ruta: Path) -> str:
         return "edge-tts no está instalado (pip install edge-tts)."
 
     try:
-        import asyncio
         comunicar = edge_tts.Communicate(texto, config.VOZ_NOMBRE, rate=config.VOZ_VELOCIDAD)
-        asyncio.run(comunicar.save(str(ruta)))
+        _run_async(lambda: comunicar.save(str(ruta)))
     except Exception as e:
         return f"edge-tts: {e}"
     return ""
 
 
 def _ruta_unica(extension: str) -> Path:
-    """Ronda 31 (13/10/26): nombre de archivo ÚNICO por frase.
-    Antes se reutilizaba 'ultima_voz.mp3/wav'; en Windows, si pygame (o el
-    antivirus/indexador) todavía mantiene abierto el archivo anterior, el TTS no
-    puede sobrescribirlo y falla con 'Permission denied' (Errno 13) → Jass caía
-    al motor de respaldo sin necesidad. Con un nombre nuevo cada vez, nunca se
-    pisa un archivo que pueda estar en uso."""
-    import time
+    """Nombre de archivo ÚNICO por frase para evitar PermissionError en Windows."""
     return config.AUDIO_TMP / f"voz_{time.time_ns()}.{extension}"
 
 
-def _limpiar_audios_antiguos():
-    """Ronda 31: borra (mejor esfuerzo) los audios de frases anteriores.
-    Los que estén en uso se dejan en paz: si el unlink falla, se ignora."""
+def _limpiar_audios_antiguos(umbral_seg: float = 10.0):
+    """Borra audios antiguos (mejor esfuerzo). Umbral alto para no tocar archivos en uso."""
+    ahora = time.time()
     for pat in ("voz_*.mp3", "voz_*.wav", "ultima_voz.mp3", "ultima_voz.wav"):
         for f in config.AUDIO_TMP.glob(pat):
             try:
+                if ahora - f.stat().st_mtime < umbral_seg:
+                    continue
                 f.unlink()
             except OSError:
                 pass
@@ -228,15 +225,16 @@ def hablar(texto: str, sincrono: bool = True) -> str:
         return ""
 
     config.AUDIO_TMP.mkdir(parents=True, exist_ok=True)
-    _limpiar_audios_antiguos()   # Ronda 31: barre los audios de frases anteriores
+    # En modo async no limpiamos para no borrar archivos que puedan estar sonando en otro hilo
+    if sincrono:
+        _limpiar_audios_antiguos(umbral_seg=10.0)
 
-    # Ronda 29 (12/10/26): CADENA DE MOTORES.
-    # Antes, si VOZ_MOTOR="edge" y edge-tts fallaba (p. ej. un 403 del servicio),
-    # Jass se quedaba SIN VOZ: nunca probaba el otro motor. Ahora se arranca por
-    # el motor configurado y, si no produce audio, se cae AUTOMÁTICAMENTE al otro.
-    # Así Jass habla mientras CUALQUIERA de los dos motores funcione.
-    motores = [config.VOZ_MOTOR]
-    motores.append("edge" if config.VOZ_MOTOR == "dashscope" else "dashscope")
+    # Cadena de motores: intenta el configurado primero, luego el otro
+    motor_cfg = (getattr(config, "VOZ_MOTOR", "dashscope") or "dashscope").lower().strip()
+    if motor_cfg not in ("dashscope", "edge"):
+        motor_cfg = "dashscope"
+    motores = [motor_cfg]
+    motores.append("edge" if motor_cfg == "dashscope" else "dashscope")
 
     error = ""
     ruta = None
@@ -274,7 +272,6 @@ def hablar(texto: str, sincrono: bool = True) -> str:
 
 def hablar_en_hilo(texto: str):
     """Habla en un hilo aparte: el agente no se congela mientras suena la voz."""
-    import threading
     threading.Thread(target=hablar, args=(texto, True), daemon=True).start()
 
 
