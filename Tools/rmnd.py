@@ -1,6 +1,7 @@
 # rmnd.py - Reminders and agenda (stores reminders, announces by voice when due)
 
 import json
+import os
 import re
 import threading
 import time
@@ -188,13 +189,21 @@ def _formatear_cuando(ts: float, ahora: datetime | None = None) -> str:
 
 
 def _separar(texto: str):
-    """Separa 'que | cuando'. Si falta el '|', intenta cortar por la frase de
-    tiempo ('a las', 'en N', 'manana'...). Devuelve (que, cuando)."""
+    """Separa 'que | cuando'. Si falta '|', intenta ' para ' o cortar por frase de tiempo."""
     texto = str(texto or "").strip()
     if " | " in texto:
         que, _, cuando = texto.partition(" | ")
         return que.strip(), cuando.strip()
-    m = re.search(r"(?i)\b(en \d|en un|en una|en media|a las|hoy|manana|pasado manana)",
+    # Delimitador explícito alternativo
+    if " para " in _normalizar(texto):
+        # buscar en texto original preservando mayúsculas
+        idx = _normalizar(texto).find(" para ")
+        # encontrar posición equivalente aproximada no trivial; más simple: usar regex
+        pass
+    m_para = re.search(r"(?i)\s+para\s+(en\s+\d|en\s+un|en\s+una|en\s+media|a\s+las|hoy\b|mañana\b|manana\b|pasado\s+mañana)", texto)
+    if m_para and m_para.start() > 0:
+        return texto[:m_para.start()].strip(" ,.-"), texto[m_para.start():].strip()
+    m = re.search(r"(?i)\b(en \d|en un|en una|en media|a las|hoy|mañana|manana|pasado mañana|pasado manana)",
                   texto)
     if m and m.start() > 0:
         return texto[:m.start()].strip(" ,.-"), texto[m.start():].strip()
@@ -224,7 +233,8 @@ class Agenda:
     def _guardar(self):
         try:
             self.ruta.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.ruta.with_suffix(".json.tmp")
+            tmp = self.ruta.with_name(
+                f".{self.ruta.name}.{os.getpid()}.{time.time_ns()}.tmp")
             tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=2),
                            encoding="utf-8")
             tmp.replace(self.ruta)
@@ -272,9 +282,10 @@ class Agenda:
                 f"{_formatear_cuando(ts)}: {que}.")
 
     def pendientes(self) -> list[dict]:
-        """Recordatorios sin marcar como hechos, ordenados por hora."""
+        """Recordatorios pendientes (no hechos y no avisados aún), ordenados por hora."""
         with self._lock:
-            items = [dict(i) for i in self._items if not i.get("hecho")]
+            items = [dict(i) for i in self._items
+                     if not i.get("hecho") and not i.get("avisado")]
         return sorted(items, key=lambda i: i.get("cuando_ts", 0))
 
     def vencidos(self, ahora: float | None = None) -> list[dict]:
@@ -373,7 +384,10 @@ class Anunciador:
             time.sleep(max(2.0, config.RECORDATORIOS_INTERVALO))
 
     def _esta_en_silencio(self) -> bool:
-        return False
+        try:
+            return bool(getattr(config, "JASS_EN_SILENCIO", False))
+        except Exception:
+            return False
 
     def _revisar(self, ahora: float | None = None) -> list:
         """Comprueba los vencidos y avisa. Devuelve la lista de eventos:
