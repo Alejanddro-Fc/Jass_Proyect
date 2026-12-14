@@ -166,28 +166,24 @@ def _grabar(al_voz=None, max_seg=None):
                 rms = float(np.sqrt(np.mean(muestra.astype(np.float64) ** 2)))
 
                 if not hablando:
-                    # Aprendemos el ruido de fondo y exigimos superarlo. El piso
-                    # se ACOTA a OIDOS_UMBRAL: si el micro abre justo cuando ya
-                    # estás hablando (o hay un golpe), un EMA sin tope sube el
-                    # umbral por encima de tu propia voz y no dispara nunca
-                    # (visto en pruebas: RMS 400 -> umbral 500). El margen es
-                    # aditivo, no duplicado, por el mismo motivo.
                     if piso is None:
-                        piso = min(rms, float(OIDOS_UMBRAL))
+                        piso = rms
                     else:
-                        piso = min(piso * 0.9 + rms * 0.1, float(OIDOS_UMBRAL))
-                    umbral = max(float(OIDOS_UMBRAL), piso + OIDOS_MARGEN)
+                        piso = piso * 0.9 + rms * 0.1
+                    umbral = max(piso + OIDOS_MARGEN, float(OIDOS_UMBRAL) * 0.5)
                     preroll.append(muestra)
                     if len(preroll) > _PREROLL:
                         preroll.pop(0)
+                    # Debug ocasional (puede comentarse luego)
+                    if int(ahora * 10) % 15 == 0:
+                        print(f"[oidos-debug] rms={rms:.0f} piso={piso:.0f} umbral={umbral:.0f}")
                     if rms > umbral:
+                        print(f"[oidos] ¡Voz detectada! rms={rms:.0f} > umbral={umbral:.0f}")
                         hablando = True
                         t_ultima_voz = ahora
                         t_inicio_voz = ahora
-                        # Mientras hablas exigimos menos (umbral * histéresis)
-                        # para no cortar en una pausa breve al pensar la frase.
                         umbral_corte = umbral * OIDOS_HISTERESIS
-                        bloques = list(preroll)   # incluye el arranque de la frase
+                        bloques = list(preroll)
                         _aviso(True)
                 else:
                     bloques.append(muestra)
@@ -217,13 +213,16 @@ def _grabar(al_voz=None, max_seg=None):
     if not hablando or not bloques:
         return None
     clip = np.concatenate(bloques)
-    if clip.size == 0 or int(np.abs(clip.astype(np.int32)).max()) < OIDOS_UMBRAL:
+    pico = int(np.abs(clip.astype(np.int32)).max()) if clip.size > 0 else 0
+    if clip.size == 0 or pico < 60:
+        print(f"[oidos] Clip muy bajo (pico={pico}), ignorado.")
         return None
     return clip
 
 
 def _reconocer(clip: np.ndarray) -> str | None:
     """Convierte el audio a texto usando SpeechRecognition + Google."""
+    print("[oidos] Reconociendo audio... (puede tardar unos segundos)")
     try:
         import speech_recognition as sr
     except ImportError:
