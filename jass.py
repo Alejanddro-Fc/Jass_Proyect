@@ -147,8 +147,7 @@ def _guardar_resumen_sesion(memoria, titulo: str | None = None) -> str:
     día en el autosave) 'guardar_nota' SOBRESCRIBE el archivo, así el snapshot
     de la sesión no duplica notas."""
     try:
-        recientes = [e for e in memoria._entradas[-30:]
-                     if e.get("rol") == "user"]
+        recientes = memoria.ultimas(30, rol="user")
         if not recientes:
             return "No session summary written: nothing to save."
         ordenes = "\n".join(f"- {e['texto'][:140]}" for e in recientes[-12:])
@@ -587,6 +586,11 @@ def main():
     print("   Quiet mode: say 'silencio' / 'vete'  —  wake me with 'Jass'")
     print("=" * 50)
 
+    # Rutas: config crea las carpetas de trabajo al importarse. Si alguna falló
+    # (permisos, disco, vault movido) se avisa aquí sin impedir el arranque.
+    for error in config.DIRECTORIOS_ERRORES:
+        print(f"[config] no pude preparar la carpeta {error}")
+
     # ── Arranque de módulos ────────────────────────────────────
     memoria = mem.Memoria()
     cerebro = cer.Cerebro()
@@ -611,6 +615,13 @@ def main():
     historial = []  # para darle continuidad natural a la conversación
     turnos = 0      # ronda 15: contador de órdenes para el autosave de sesión
     en_silencio = False  # ronda 26: standby — no responde al micro hasta oír "Jass"
+    try: config.JASS_EN_SILENCIO = False
+    except Exception: pass
+    try:
+        import config as _cfg
+        _cfg.JASS_EN_SILENCIO = False
+    except Exception:
+        pass
 
     while True:
         # ── 1. ESCUCHAR ────────────────────────────────────────
@@ -641,6 +652,8 @@ def main():
         if en_silencio:
             if config.SILENCIO_ACTIVADO and _es_despertar(orden):
                 en_silencio = False
+                try: config.JASS_EN_SILENCIO = False
+                except Exception: pass
                 # Ronda 33: silencio ≠ ceguera. El silencio suprime la VOZ, no
                 # el PENSAMIENTO (PENSAMIENTO_EN_SILENCIO=True por defecto), así
                 # que con `True` esta llamada no detiene nada.
@@ -664,6 +677,8 @@ def main():
         # ── ORDEN DE SILENCIO (standby) ────────────────────────
         if config.SILENCIO_ACTIVADO and _es_orden_silencio(orden):
             en_silencio = True
+            try: config.JASS_EN_SILENCIO = True
+            except Exception: pass
             # Ronda 33: el pensador NO se detiene por el silencio — el silencio
             # es de voz, no de pensamiento (PENSAMIENTO_EN_SILENCIO).
             pensador.PENSADOR.silenciar(True)
@@ -706,9 +721,9 @@ def main():
             "headers — '*Title*' would be read aloud as 'star Title star')."
             "\n\n"
             "PROJECT CONTEXT (your machine): the project root folder is "
-            r"C:\Users\aaron\Desktop\Carpetas\Proyectos.py"  " (the folder "
-            "Aaron calls 'Proyectos.py'); your own code lives in its "
-            "'Jassv2.5' subfolder. Relative paths resolve to that project "
+            f"{config.PROYECTOS_DIR} (the folder Aaron calls 'Proyectos.py'); "
+            f"your own code lives in its '{config.BASE_DIR.name}' subfolder. "
+            "Relative paths resolve to that project "
             "root automatically. FILE FREEDOM (Ronda 12): you have FULL "
             "access to every file on this PC that Windows allows — read, "
             "modify, create, delete and search anywhere (use "
@@ -716,7 +731,7 @@ def main():
             "like C:\\Users\\...). NEVER invent Windows paths like "
             "C:\\Proyectos.py (it does not exist)."
             "SECOND BRAIN (Ronda 14): Aaron's Obsidian vault lives at "
-            r"C:\Users\aaron\Documents\AI;  " "the folder 'Segundo-Cerebro' "
+            f"{config.VAULT_DIR}; the folder 'Segundo-Cerebro' "
             "inside it is his LONG-TERM KNOWLEDGE BASE — exported past "
             "conversations and ideas as markdown notes (one file per past "
             "session, all UTF-8). Before saying 'I don't know' about "
@@ -784,20 +799,6 @@ def main():
             "(e.g. the boss is gaming and his memory shows he usually wants "
             "his background video/music), you MAY briefly suggest it at the "
             "end of your answer — but NEVER act without his order."
-            "\n\n"
-            "COLLABORATION WITH COPILOT (Ronda 18): you are NOT alone. "
-            "'Copilot' is another AI assistant who works inside Aaron's "
-            "Obsidian vault (notes, history, second brain). You two share a "
-            "MAILBOX file (Jass-Copilot/Buzon.md in the vault) and share "
-            "the same machine, venv and tools. Whenever the boss says "
-            "'coordinate with Copilot', 'work together', 'check the mailbox' "
-            "or 'what did Copilot ask': use 'leer_buzon' to see pending "
-            "orders, do your part, and answer with 'responder_buzon <ID> | "
-            "<what you did>'. If a job is better for Copilot (research his "
-            "notes, document, co-plan), queue it with 'proponer_copilot'. "
-            "Work SPLIT, not duplicated: if the mailbox already has his "
-            "Work SPLIT, not duplicated: if the mailbox already has his "
-            "answer, don't redo his part."
             "\n\n"
             "REMINDERS & AGENDA (Ronda 28): you can REMEMBER things for the "
             "boss and ANNOUNCE them out loud by voice when they are due — even "
@@ -1018,13 +1019,12 @@ def main():
 
         # ── 4. MANTENIMIENTO DE MEMORIA ────────────────────────
         if len(memoria) > config.MEMORIA_MIN_PARA_RESUMIR and len(memoria) % 10 == 0:
-            # Cada 10 entradas, compactar el resumen viejo con el cerebro
-            viejos = [e["texto"][:150] for e in memoria._entradas[:-20]
-                      if not e.get("es_resumen")]
+            # Cada 10 entradas, compactar el resumen viejo con el cerebro.
+            # Vía pública de Memoria: nada de tocar _entradas/_resumen/_guardar.
+            viejos = memoria.textos_viejos(dejar=20)
             if len(viejos) >= 10:
-                resumen_nuevo = cerebro.resumir("\n".join(viejos[-15:]))
-                memoria._resumen = f"{memoria._resumen}\n{resumen_nuevo}"[-2000:]
-                memoria._guardar()
+                resumen_nuevo = cerebro.resumir("\n".join(viejos))
+                memoria.compactar_viejas(resumen_nuevo)
                 print("[memoria] Resumen compactado.")
 
         # ── 5. AUTOSAVE DE SESIÓN (ronda 15, 25/09/26) ─────────
