@@ -216,6 +216,7 @@ class Agenda:
     def __init__(self, ruta=None):
         self.ruta = Path(ruta) if ruta else config.RECORDATORIOS_FILE
         self._items: list[dict] = []
+        self._next_id = 1
         self._lock = threading.Lock()
         self._cargar()
 
@@ -223,30 +224,46 @@ class Agenda:
     def _cargar(self):
         if not self.ruta.exists():
             self._items = []
+            self._next_id = 1
             return
         try:
             data = json.loads(self.ruta.read_text(encoding="utf-8"))
-            self._items = data if isinstance(data, list) else data.get("items", [])
+            if isinstance(data, list):
+                self._items = data
+            else:
+                self._items = data.get("items", []) if isinstance(data.get("items"), list) else []
+                nid = data.get("next_id")
+                if isinstance(nid, int) and nid > 0:
+                    self._next_id = nid
+                else:
+                    self._next_id = (max((int(i.get("id", 0)) for i in self._items), default=0) + 1)
         except Exception:
             self._items = []
+            self._next_id = 1
+        if self._next_id < 1:
+            self._next_id = (max((int(i.get("id", 0)) for i in self._items), default=0) + 1)
 
     def _guardar(self):
         try:
             self.ruta.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.ruta.with_name(
                 f".{self.ruta.name}.{os.getpid()}.{time.time_ns()}.tmp")
-            tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=2),
+            payload = {"items": self._items, "next_id": self._next_id}
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                            encoding="utf-8")
             tmp.replace(self.ruta)
         except OSError:
             try:
-                self.ruta.write_text(json.dumps(self._items, ensure_ascii=False),
+                payload = {"items": self._items, "next_id": self._next_id}
+                self.ruta.write_text(json.dumps(payload, ensure_ascii=False),
                                      encoding="utf-8")
             except OSError:
                 pass
 
     def _nuevo_id(self) -> int:
-        return (max((int(i.get("id", 0)) for i in self._items), default=0) + 1)
+        nid = self._next_id
+        self._next_id += 1
+        return nid
 
     def agregar(self, que: str, cuando_ts: float) -> dict:
         """Crea un recordatorio. Devuelve la entrada creada."""

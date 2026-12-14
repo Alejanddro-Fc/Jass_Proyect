@@ -95,10 +95,12 @@ class Pensador:
         self._ejecutar = None           # callback(nombre, argumento) -> str
         self._herramientas = ()         # nombres permitidos (para el prompt)
         self._disyuntiva_abierta = False
+        self._disyuntiva_ts = 0.0
         self._ultimo_ciclo = 0.0
         self._ya_pensados: dict[str, float] = {}   # hash del tema -> ts
         self._ciclos = 0
         self._ultimo_resumen = ""
+        self._lock = threading.Lock()
 
     # ── Arranque / parada ──────────────────────────────────────
 
@@ -137,27 +139,22 @@ class Pensador:
     # ── Silencio (Ronda 33: silencio ≠ ceguera) ────────────────
 
     def silenciar(self, mudo: bool = True) -> None:
-        """El modo silencio suprime la VOZ, no el PENSAMIENTO.
-
-        Con PENSAMIENTO_EN_SILENCIO=True (por defecto, decisión del supervisor)
-        esto NO hace nada: Jass sigue pensando mientras el jefe pidió silencio,
-        y sus pensamientos siguen yendo solo a la consola. Con False, el
-        silencio también detiene el pensador.
-        """
         if not config.PENSAMIENTO_EN_SILENCIO:
-            self._mudo = bool(mudo)
+            with self._lock:
+                self._mudo = bool(mudo)
 
     def en_silencio(self) -> bool:
-        return bool(self._mudo)
+        with self._lock:
+            return bool(self._mudo)
 
     def estado(self) -> str:
-        """Bloque corto para el system prompt del chat."""
-        if self._disyuntiva_abierta:
-            return "thinker: OFFLINE (API rate-limited; self-disabled)"
-        if not self._activo:
-            return ""
-        return f"thinker: active ({self._ciclos} cycles, last: " \
-               f"{(self._ultimo_resumen or 'nothing yet')[:90]})"
+        with self._lock:
+            if self._disyuntiva_abierta:
+                return "thinker: OFFLINE (API rate-limited; retrying after cooldown)"
+            if not self._activo:
+                return ""
+            return f"thinker: active ({self._ciclos} cycles, last: " \
+                   f"{(self._ultimo_resumen or 'nothing yet')[:90]})"
 
     # ── Bucle del hilo ─────────────────────────────────────────
 
@@ -171,12 +168,16 @@ class Pensador:
 
     def _tick(self) -> None:
         """Decide si toca un ciclo de pensamiento. Barato: sin LLM."""
-        if self._mudo or self._disyuntiva_abierta:
-            return
-        # Prioridad del chat: si el jefe le está hablando, el pensador espera.
-        # Nota (Ronda 33): el RLock de Cerebro NO tiene .locked() en Windows
-        # (es _thread.RLock, sin ese método), así que se prueba a adquirirlo
-        # SIN bloquear: si no se puede, el chat lo tiene ocupado.
+        with self._lock:
+            if self._mudo:
+                return
+            if self._disyuntiva_abierta:
+                # Reintentar tras enfriamiento (10 min)
+                if time.time() - self._disyuntiva_ts < 600:
+                    return
+                self._disyuntiva_abierta = False
+                self._disyuntiva_ts = 0.0
+                self._log("Disyuntiva reseteada tras enfriamiento; reintento.")
         lock = getattr(self._cerebro, "_lock", None)
         if lock is not None:
             try:
@@ -186,11 +187,16 @@ class Pensador:
                 return
             lock.release()
         ahora = time.time()
-        if ahora - self._ultimo_ciclo < config.PENSAMIENTO_COOLDOWN:
-            return
-        tema = self._proximo_tema()
+        with self._lock:
+            if ahora - self._ultimo_ciclo < config.PENSAMIENTO_COOLDOWN:
+                return
+            tema = self._proximo_tema_unlocked()  # busca sin marcar
         if not tema:
             return
+        # Marcar tema como usado
+        h = hashlib.sha1(tema.encode("utf-8", "ignore")).hexdigest()[:12]
+        with self._lock:
+            self._ya_pensados[h] = time.time()
         self.pensar(tema)
 
     # ── LA ENTRADA ÚNICA ───────────────────────────────────────
@@ -212,7 +218,9 @@ class Pensador:
             self._log("Sin cerebro o sin executor: no puedo pensar.")
             return {"resultado": "sin cerebro", "pasos": 0}
 
-        self._ciclos += 1
+        with self._lock:
+            self._ciclos += 1
+            ciclos_num = self._ciclos
         historial: list[dict] = [{
             "role": "user",
             "content": f"Topic you chose to think about:\n{tema[:1500]}",
@@ -225,9 +233,10 @@ class Pensador:
                 raw = self._cerebro.pensar(_PENSADOR_SYSTEM, historial[-20:])
             except Exception as e:
                 if _es_bloqueo(e) and config.PENSAMIENTO_DISYUNTIVA:
-                    self._disyuntiva_abierta = True
-                    self._log(f"DISYUNTIVA ABIERTA: {e}. Me apago solo hasta "
-                              f"una respuesta limpia.")
+                    with self._lock:
+                        self._disyuntiva_abierta = True
+                        self._disyuntiva_ts = time.time()
+                    self._log(f"DISYUNTIVA ABIERTA: {e}. Me apago solo hasta una respuesta limpia o ~10 min.")
                     if self._memoria:
                         self._memoria.agregar(
                             "assistant",
@@ -257,7 +266,8 @@ class Pensador:
                         self._memoria.agregar(
                             "assistant", f"Artefacto: {artefacto}",
                             accion="pensamiento: artefacto")
-                self._ultimo_resumen = conclusion
+                with self._lock:
+                    self._ultimo_resumen = conclusion
                 resultado_ciclo = {"resultado": conclusion, "pasos": paso,
                                    "artefacto": artefacto}
                 break
@@ -269,7 +279,8 @@ class Pensador:
                     self._memoria.agregar("assistant",
                                           f"Pensamiento (nada que hacer): {motivo}",
                                           accion="pensamiento")
-                self._ultimo_resumen = motivo or "nada que hacer"
+                with self._lock:
+                    self._ultimo_resumen = motivo or "nada que hacer"
                 resultado_ciclo = {"resultado": "nada que hacer", "pasos": paso}
                 break
 
@@ -313,25 +324,27 @@ class Pensador:
 
     # ── De dónde salen los temas ("curiosidad") ────────────────
 
-    def _proximo_tema(self) -> str | None:
-        """Índice de bucles abiertos. No se inventa curiosidad: se leen los
-        hilos sin cerrar (recordatorios vencidos, memoria). Evita
-        repetir el mismo tema durante PENSAMIENTO_COOLDOWN * 12."""
+    def _proximo_tema_unlocked(self) -> str | None:
+        """Busca un tema abierto que no esté en cooldown (llamar con self._lock si se modifica estado)."""
         for tema in self._temas_abiertos():
             h = hashlib.sha1(tema.encode("utf-8", "ignore")).hexdigest()[:12]
             ultimo = self._ya_pensados.get(h, 0.0)
             if time.time() - ultimo < config.PENSAMIENTO_COOLDOWN * 12:
                 continue
-            self._ya_pensados[h] = time.time()
             return tema
         return None
+
+    def _proximo_tema(self) -> str | None:
+        with self._lock:
+            tema = self._proximo_tema_unlocked()
+        return tema
 
     def _temas_abiertos(self) -> list[str]:
         temas: list[str] = []
 
         # 1) Recordatorios vencidos sin resolver.
         try:
-            import rmnd as recordatorios
+            from Tools import rmnd as recordatorios
             venc = recordatorios.AGENDA.vencidos()
             if venc:
                 detalle = "; ".join(
