@@ -152,7 +152,7 @@ def capturar(ruta_guardar: str = None, ancho_max: int = None,
     except Exception as e_mss:
         try:
             img = _capturar_con_pillow(monitor)
-            print(f"[ojos] mss falló ({e_mss}); capturé con Pillow ImageGrab.")
+            print(f"[Server] mss failed ({e_mss}); captured with Pillow ImageGrab.")
         except Exception as e_pil:
             raise OjosError(f"No pude capturar la pantalla: mss: {e_mss} | "
                             f"Pillow: {e_pil}") from e_pil
@@ -175,9 +175,9 @@ def capturar(ruta_guardar: str = None, ancho_max: int = None,
             destino.write_bytes(datos)   # idéntico a lo enviado, sin re-codificar
         except OSError as e:
             raise OjosError(f"No pude guardar la captura en {destino}: {e}") from e
-        print(f"[ojos] Guardada: {destino}")
+        print(f"[Server] Saved: {destino}")
 
-    print(f"[ojos] Captura en {(time.time()-t0)*1000:.0f} ms, "
+    print(f"[Server] Capture in {(time.time()-t0)*1000:.0f} ms, "
           f"{len(b64)//1024} KB (b64).")
     return b64
 
@@ -209,5 +209,5 @@ def escala_monitor(monitor=None, ancho_max: int = None) -> float:
 
 if __name__ == "__main__":
     b64 = capturar()
-    print(f"Captura lista: {len(b64)//1024} KB en base64.")
-    print(f"Monitor primario: {_region_nativa()} | factor: {escala_monitor():.3f}")
+    print(f"[Server] Capture ready: {len(b64)//1024} KB in base64.")
+    print(f"[Server] Primary monitor: {_region_nativa()} | factor: {escala_monitor():.3f}")

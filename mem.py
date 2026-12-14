@@ -122,8 +122,8 @@ class Memoria:
             primera_vez = not self._pendiente
             self._pendiente = True
             if primera_vez:
-                print(f"[memoria] no pude guardar en disco todavía ({e}); "
-                      "la entrada sigue en RAM y se reintentará.")
+                print(f"[Server] Could not save to disk yet ({e}); "
+                      "entry stays in RAM and will be retried.")
             return False
 
     # ── Agregar (con dedup + límite) ───────────────────────────

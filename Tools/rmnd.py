@@ -374,16 +374,16 @@ class Anunciador:
 
     def arrancar(self, memoria=None) -> str:
         if not config.RECORDATORIOS_ACTIVADO:
-            return "recordatorios desactivados"
+            return "reminders disabled"
         if self._activo:
-            return "recordatorios ya activos"
+            return "reminders already active"
         self._memoria = memoria
         self._activo = True
         self._hilo = threading.Thread(target=self._bucle, name="recordatorios",
                                       daemon=True)
         self._hilo.start()
         self._log("Arrancado (revisando cada %.0f s)." % config.RECORDATORIOS_INTERVALO)
-        return "recordatorios activos"
+        return "reminders active"
 
     def detener(self) -> None:
         self._activo = False
@@ -432,7 +432,7 @@ class Anunciador:
                     voz.hablar_en_hilo(frase)
                 except Exception as e:
                     self._log(f"Voz fallo: {e}")
-            print(f"[recordatorio] {frase}")
+            print(f'[JASS] "{frase}"')
             self._log(f"Avisado: {frase}")
             if self._memoria:
                 try:
@@ -474,4 +474,4 @@ if __name__ == "__main__":
     assert _separar("estudiar quimica | en 30 minutos") == ("estudiar quimica", "en 30 minutos")
     que, cuando = _separar("beber agua a las 5")
     assert que == "beber agua" and cuando.startswith("a las")
-    print("recordatorios: auto-prueba OK")
+    print("[Server] Reminders: self-test OK")

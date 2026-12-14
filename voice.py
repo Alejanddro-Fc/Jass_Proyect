@@ -154,19 +154,19 @@ async def _sintetizar_dashscope_async(texto: str, ruta: Path) -> str:
             if audio_url:
                 resp = await http_client.get(audio_url)
                 if resp.status_code != 200:
-                    return f"DashScope descarga {resp.status_code}"
+                    return f"DashScope download {resp.status_code}"
                 if len(resp.content) < 44:
-                    return "DashScope audio vacío"
+                    return "DashScope empty audio"
                 if len(resp.content) > 20 * 1024 * 1024:
-                    return "DashScope audio demasiado grande"
+                    return "DashScope audio too large"
                 if resp.content[:4] != b"RIFF":
-                    return "DashScope no devolvió un WAV válido"
+                    return "DashScope did not return a valid WAV"
                 ruta.write_bytes(resp.content)
                 return ""
     except Exception as e:
-        return f"DashScope conexión: {e}"
+        return f"DashScope connection: {e}"
 
-    return "DashScope respondió sin audio"
+    return "DashScope returned no audio"
 
 
 def _sintetizar_dashscope(texto: str, ruta: Path) -> str:
@@ -179,7 +179,7 @@ def _sintetizar_edge(texto: str, ruta: Path) -> str:
     try:
         import edge_tts
     except ImportError:
-        return "edge-tts no está instalado (pip install edge-tts)."
+        return "edge-tts is not installed (pip install edge-tts)."
 
     try:
         comunicar = edge_tts.Communicate(texto, config.VOZ_NOMBRE, rate=config.VOZ_VELOCIDAD)
@@ -230,7 +230,7 @@ def _sintetizar_parte(texto_parte: str) -> Path | None:
             return ruta
         if not error:
             error = "el TTS generó un archivo vacío"
-        print(f"[voz] {motor} sin audio ({error}) -> siguiente motor")
+        print(f"[Server] {motor} produced no audio ({error}) -> trying next engine")
         ruta = None
     return None
 
@@ -244,14 +244,14 @@ def _hablar_sync(texto: str) -> str:
     if len(partes) <= 1:
         ruta = _sintetizar_parte(texto)
         if ruta is None:
-            return "No pude generar la voz."
-        print(f"[voz] {texto[:80]}")
+            return "I couldn't generate the voice."
+        print(f'[JASS] "{texto}"')
         _reproducir_audio(ruta)
         return "Ok."
     ruta_actual = _sintetizar_parte(partes[0])
     if ruta_actual is None:
-        return "No pude generar la voz."
-    print(f"[voz-fragmentado] {len(partes)} partes")
+        return "I couldn't generate the voice."
+    print(f'[JASS] "{texto}"')
     for i in range(1, len(partes)):
         resultado = [None]
         def _sint_next(idx=i):
@@ -262,7 +262,7 @@ def _hablar_sync(texto: str) -> str:
         t.join()
         ruta_actual = resultado[0]
         if ruta_actual is None:
-            print(f"[voz] falló parte {i+1}, deteniendo fragmentado.")
+            print("[Server] A TTS segment failed, stopping.")
             break
     if ruta_actual is not None:
         _reproducir_audio(ruta_actual)
@@ -271,7 +271,7 @@ def _hablar_sync(texto: str) -> str:
 
 def hablar(texto: str, sincrono: bool = True) -> str:
     if not config.HABLAR:
-        return "[voz desactivada en config]"
+        return "[Server] voice disabled in config"
     if not texto or not texto.strip():
         return ""
     if sincrono:

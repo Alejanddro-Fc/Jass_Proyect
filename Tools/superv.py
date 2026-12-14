@@ -53,12 +53,12 @@ def main() -> int:
         arg = argumentos[i]
         if arg == "--max-reinicios":
             if i + 1 >= len(argumentos):
-                print("[supervisor] Error: --max-reinicios requiere un número.", file=sys.stderr)
+                print("[Server] Error: --max-reinicios requires a number.", file=sys.stderr)
                 return 1
             try:
                 max_reinicios = int(argumentos[i + 1])
             except ValueError:
-                print(f"[supervisor] Error: --max-reinicios debe ser entero, got '{argumentos[i + 1]}'", file=sys.stderr)
+                print(f"[Server] Error: --max-reinicios must be an integer, got '{argumentos[i + 1]}'", file=sys.stderr)
                 return 1
             if max_reinicios < 0:
                 max_reinicios = 0
@@ -68,7 +68,7 @@ def main() -> int:
             try:
                 max_reinicios = int(arg.split("=", 1)[1])
             except ValueError:
-                print("[supervisor] Error: valor inválido en --max-reinicios=...", file=sys.stderr)
+                print("[Server] Error: invalid value in --max-reinicios=...", file=sys.stderr)
                 return 1
             if max_reinicios < 0:
                 max_reinicios = 0
@@ -77,7 +77,7 @@ def main() -> int:
         i += 1
 
     comando = [sys.executable, os.path.join(RAIZ, "jass.py")] + argumentos
-    print(f"[supervisor] arrancando: {' '.join(comando)}")
+    print(f"[Server] Starting: {' '.join(comando)}")
     reinicios = 0
     umbral_estable = 60.0  # si corrió >= 60s, resetear contador de caídas seguidas
 
@@ -86,33 +86,33 @@ def main() -> int:
         try:
             proceso = subprocess.run(comando, cwd=RAIZ)
         except KeyboardInterrupt:
-            print("\n[supervisor] interrumpido por el jefe.")
+            print("\n[Server] Interrupted by the boss.")
             return 0
         except Exception as e:
             reinicios += 1
-            print(f"[supervisor] no pude arrancar a Jass: {e}")
+            print(f"[Server] Could not start Jass: {e}")
             _registrar_crash(comando, e)
             if reinicios > max_reinicios:
-                print(f"[supervisor] {max_reinicios} reinicios seguidos sin "
-                      f"éxito — paro. Revisa {LOG}.")
+                print(f"[Server] {max_reinicios} consecutive restarts without "
+                      f"success — stopping. Check {LOG}.")
                 return 1
             time.sleep(PAUSA_REINICIO)
             continue
 
         duracion = time.time() - t0
         if proceso.returncode == 0:
-            print("[supervisor] Jass terminó bien.")
+            print("[Server] Jass exited cleanly.")
             return 0
         # Si estuvo estable un tiempo, no cuenta como "racha" de caídas
         if duracion >= umbral_estable:
             reinicios = 0
         reinicios += 1
-        print(f"[supervisor] Jass murió con código {proceso.returncode}. "
-              f"Traceback en {LOG}")
+        print(f"[Server] Jass died with code {proceso.returncode}. "
+              f"Traceback in {LOG}")
         _registrar_salida(proceso.returncode)
         if reinicios > max_reinicios:
-            print(f"[supervisor] {max_reinicios} caídas seguidas — paro. "
-                  f"Revisa {LOG}.")
+            print(f"[Server] {max_reinicios} consecutive crashes — stopping. "
+                  f"Check {LOG}.")
             return 1
         time.sleep(PAUSA_REINICIO)
 

@@ -70,7 +70,7 @@ def escuchar(al_voz=None) -> str | None:
     try:
         import sounddevice as sd
     except ImportError:
-        print("[oidos] Falta sounddevice (pip install sounddevice). Te paso a teclado.")
+        print("[Server] sounddevice is missing (pip install sounddevice). Starting keyboard option.")
         return TECLADO
 
     # Una sola consulta: si no hay dispositivo de ENTRADA por defecto, esto
@@ -78,24 +78,24 @@ def escuchar(al_voz=None) -> str | None:
     try:
         dev = sd.query_devices(kind="input")
     except Exception as e:
-        print(f"[oidos] No hay micrófono disponible ({e}). Te paso a teclado.")
+        print(f"[Server] No avaible microphone ({e}). Starting keyboard option.")
         return TECLADO
     nombre_dev = dev.get("name", "?") if isinstance(dev, dict) else str(dev)
 
-    print(f"[oidos] Escuchando... (habla cuando quieras) [mic: {nombre_dev}]")
+    print(f"[Server] Listening... [{nombre_dev}]")
     try:
         capturado = _grabar(al_voz=al_voz, max_seg=SEGUNDOS_ESCUCHA)
     except OidosError as e:
         _fallos_seguidos += 1
         if _fallos_seguidos >= OIDOS_MAX_FALLOS:
-            print(f"[oidos] El micrófono no responde tras {_fallos_seguidos} "
-                  f"intentos ({e}). Te paso a teclado: revisa el dispositivo "
-                  f"y reinicia Jass.")
+            print(f"[Server] Microphone unresponsive after {_fallos_seguidos} "
+                  f"attempts ({e}). Switching to keyboard: check the device "
+                  f"and restart Jass.")
             _fallos_seguidos = 0
             return TECLADO
         espera = min(5.0, OIDOS_ESPERA_FALLO * (2 ** (_fallos_seguidos - 1)))
-        print(f"[oidos] Fallo del micrófono ({_fallos_seguidos}/{OIDOS_MAX_FALLOS}): "
-              f"{e}. Reintento en {espera:.1f} s.")
+        print(f"[Server] Microphone failure ({_fallos_seguidos}/{OIDOS_MAX_FALLOS}): "
+              f"{e}. Retrying in {espera:.1f} s.")
         time.sleep(espera)
         return None
 
@@ -171,11 +171,8 @@ def _grabar(al_voz=None, max_seg=None):
                     preroll.append(muestra)
                     if len(preroll) > _PREROLL:
                         preroll.pop(0)
-                    # Debug ocasional (puede comentarse luego)
-                    if int(ahora * 10) % 15 == 0:
-                        print(f"[oidos-debug] rms={rms:.0f} piso={piso:.0f} umbral={umbral:.0f}")
                     if rms > umbral:
-                        print(f"[oidos] ¡Voz detectada! rms={rms:.0f} > umbral={umbral:.0f}")
+                        print("[Server] Voice Detected.")
                         hablando = True
                         t_ultima_voz = ahora
                         t_inicio_voz = ahora
@@ -190,8 +187,8 @@ def _grabar(al_voz=None, max_seg=None):
                         _aviso(False)
                         break
                     if limite and (ahora - t_inicio_voz) >= limite:
-                        print(f"[oidos] Corte por tope de {limite:.0f} s "
-                              f"(SEGUNDOS_MAX_GRABACION; 0 = sin tope).")
+                        print(f"[Server] Cut at {limite:.0f} s limit "
+                              f"(SEGUNDOS_MAX_GRABACION; 0 = no limit).")
                         _aviso(False)
                         break
     except KeyboardInterrupt:
@@ -204,15 +201,15 @@ def _grabar(al_voz=None, max_seg=None):
     if desbordes:
         # xruns: el sistema no nos dio muestras a tiempo. No rompen el flujo,
         # pero conviene verlo si el reconocimiento empieza a fallar.
-        print(f"[oidos] Aviso: {desbordes} bloque(s) perdidos por "
-              f"desbordamiento del búfer de audio.")
+        print(f"[Server] Notice: {desbordes} block(s) lost due to "
+              f"audio buffer overrun.")
 
     if not hablando or not bloques:
         return None
     clip = np.concatenate(bloques)
     pico = int(np.abs(clip.astype(np.int32)).max()) if clip.size > 0 else 0
     if clip.size == 0 or pico < 60:
-        print(f"[oidos] Clip muy bajo (pico={pico}), ignorado.")
+        print(f"[Server] Clip is too low (clip={pico}), ignored.")
         return None
     return clip
 
@@ -223,15 +220,14 @@ _whisper_model = None
 def _reconocer(clip: np.ndarray) -> str | None:
     """Convierte el audio a texto usando Whisper (openai-whisper, local)."""
     global _whisper_model
-    print("[oidos] Reconociendo audio con Whisper... (puede tardar unos segundos)")
     try:
         import whisper
     except ImportError:
-        print("[oidos] Falta whisper (pip install openai-whisper).")
+        print("[Server] Whisper is missing (pip install openai-whisper).")
         return None
     try:
         if _whisper_model is None:
-            print("[oidos] Cargando modelo Whisper (base)...")
+            print("[Server] Loading Whisper Model...")
             _whisper_model = whisper.load_model("base")
         audio = clip.astype(np.float32) / 32768.0
         lang = "es"
@@ -242,14 +238,14 @@ def _reconocer(clip: np.ndarray) -> str | None:
         result = _whisper_model.transcribe(audio, language=lang, fp16=False)
         texto = (result.get("text") or "").strip()
         if not texto:
-            print("[oidos] No te entendí (sigo escuchando).")
+            print("[Server] Did not understand (Keep listening).")
             return None
-        print(f"[oidos] Dijiste: {texto}")
+        print(f'[Boss] "{texto}"')
         return texto
     except Exception as e:
-        print(f"[oidos] Error en Whisper: {e}")
+        print(f"[Server] WhisperError: {e}")
         return None
 
 
 if __name__ == "__main__":
-    print("Oído:", escuchar())
+    print("Ear:", escuchar())

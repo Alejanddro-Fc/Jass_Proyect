@@ -80,7 +80,7 @@ def _parsear_paso(texto: str) -> dict:
         if "silencio" in data:
             return {"tipo": "silencio",
                     "motivo": str(data.get("silencio", "")).strip()}
-    return {"tipo": "silencio", "motivo": "no entendí mi propio paso"}
+    return {"tipo": "silencio", "motivo": "I didn't understand my own step"}
 
 
 class Pensador:
@@ -112,10 +112,10 @@ class Pensador:
         puerta de seguridad (jass.py lo inyecta; así no hay import circular).
         """
         if not config.PENSAMIENTO_ACTIVADO:
-            print("[pienso] Desactivado en config (PENSAMIENTO_ACTIVADO=False).")
-            return "pensador desactivado"
+            print("[Server] Disabled in config (PENSAMIENTO_ACTIVADO=False).")
+            return "thinker disabled"
         if self._activo:
-            return "pensador ya activo"
+            return "thinker already active"
         self._cerebro = cerebro
         self._memoria = memoria
         self._ejecutar = ejecutar
@@ -124,17 +124,14 @@ class Pensador:
         self._hilo = threading.Thread(target=self._bucle, name="pensador",
                                       daemon=True)
         self._hilo.start()
-        self._log("Arrancado (max %d pasos, cooldown %.0f s, %d herramientas)."
-                  % (config.PENSAMIENTO_MAX_PASOS,
-                     config.PENSAMIENTO_COOLDOWN, len(self._herramientas)))
-        return "pensador activo"
+        return "thinker active"
 
     def detener(self) -> None:
         self._activo = False
         if self._hilo:
             self._hilo.join(timeout=3.0)
             self._hilo = None
-        self._log("Detenido.")
+        self._log("Stopped.")
 
     # ── Silencio (Ronda 33: silencio ≠ ceguera) ────────────────
 
@@ -212,11 +209,11 @@ class Pensador:
         if tema is None:
             tema = self._proximo_tema()
         if not tema:
-            return {"resultado": "sin tema", "pasos": 0}
+            return {"resultado": "no topic", "pasos": 0}
 
         if self._cerebro is None or self._ejecutar is None:
-            self._log("Sin cerebro o sin executor: no puedo pensar.")
-            return {"resultado": "sin cerebro", "pasos": 0}
+            self._log("No brain or executor: cannot think.")
+            return {"resultado": "no brain", "pasos": 0}
 
         with self._lock:
             self._ciclos += 1
@@ -225,7 +222,7 @@ class Pensador:
             "role": "user",
             "content": f"Topic you chose to think about:\n{tema[:1500]}",
         }]
-        resultado_ciclo = {"resultado": "sin concluir", "pasos": 0, "tema": tema}
+        resultado_ciclo = {"resultado": "no conclusion", "pasos": 0, "tema": tema}
 
         for paso in range(1, max_pasos + 1):
             # ── 1. PENSAR ──
@@ -236,28 +233,25 @@ class Pensador:
                     with self._lock:
                         self._disyuntiva_abierta = True
                         self._disyuntiva_ts = time.time()
-                    self._log(f"DISYUNTIVA ABIERTA: {e}. Me apago solo hasta una respuesta limpia o ~10 min.")
+                    self._log(f"DISYUNTIVE OPEN: {e}. Shutting down until a clean answer or ~10 min.")
                     if self._memoria:
                         self._memoria.agregar(
                             "assistant",
                             f"Me apagué por disyuntiva: la API devolvió "
                             f"cuota/rate limit ({e}).",
                             accion="pensamiento: disyuntiva")
-                    resultado_ciclo = {"resultado": "disyuntiva", "pasos": paso}
+                    resultado_ciclo = {"resultado": "disyuntive", "pasos": paso}
                     break
-                self._log(f"El cerebro falló en el paso {paso}: {e}")
+                self._log(f"Brain failed at step {paso}: {e}")
                 break
 
             historial.append({"role": "assistant", "content": raw})
             paso_d = _parsear_paso(raw)
-            print(f"[pienso] paso {paso}/{max_pasos}: "
-                  f"{paso_d.get('tipo')} {str(paso_d)[:160]}")
 
             # ── 2. DECIDIR ──
             if paso_d["tipo"] == "concluir":
                 conclusion = paso_d.get("conclusion", "")
                 artefacto = paso_d.get("artefacto")
-                print(f"[pienso] {conclusion}")
                 if self._memoria:
                     self._memoria.agregar("assistant",
                                           f"Pensamiento: {conclusion}",
@@ -274,24 +268,22 @@ class Pensador:
 
             if paso_d["tipo"] == "silencio":
                 motivo = paso_d.get("motivo", "")
-                print(f"[pienso] (nada que hacer) {motivo}")
                 if self._memoria:
                     self._memoria.agregar("assistant",
                                           f"Pensamiento (nada que hacer): {motivo}",
                                           accion="pensamiento")
                 with self._lock:
-                    self._ultimo_resumen = motivo or "nada que hacer"
-                resultado_ciclo = {"resultado": "nada que hacer", "pasos": paso}
+                    self._ultimo_resumen = motivo or "nothing to do"
+                resultado_ciclo = {"resultado": "nothing to do", "pasos": paso}
                 break
 
             # ── 3. ACTUAR ──
             nombre = paso_d["nombre"]
             if nombre in config.PENSAMIENTO_VETO:
                 # Manos prohibidas en modo autónomo (decisión 18/10/26).
-                msg = (f"'{nombre}' está vetado en un pensamiento autónomo "
-                       f"(manos). Lee, busca o escribe notas; no toques el "
-                       f"teclado ni el ratón.")
-                print(f"[pienso] {msg}")
+                msg = (f"'{nombre}' is vetoed in autonomous thought "
+                       f"(hands). Read, search or write notes; don't touch "
+                       f"keyboard or mouse.")
                 historial.append({"role": "user", "content": f"REJECTED: {msg}"})
                 continue
             if self._herramientas and nombre not in self._herramientas:
@@ -316,10 +308,9 @@ class Pensador:
                     f"Pensamiento sin conclusión tras {max_pasos} pasos sobre: "
                     f"{tema[:120]}",
                     accion="pensamiento: agotado")
-            print(f"[pienso] ciclo agotado ({max_pasos} pasos) sin conclusión.")
-            resultado_ciclo = {"resultado": "agotado", "pasos": max_pasos}
+            resultado_ciclo = {"resultado": "exhausted", "pasos": max_pasos}
 
-        self._log(f"Ciclo {self._ciclos}: {resultado_ciclo['resultado'][:120]}")
+        self._log(f"Cycle {self._ciclos}: {resultado_ciclo['resultado'][:120]}")
         return resultado_ciclo
 
     # ── De dónde salen los temas ("curiosidad") ────────────────
@@ -372,7 +363,7 @@ class Pensador:
 
     def _log(self, msg: str) -> None:
         linea = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
-        print(f"[pienso] {linea}")
+        print(f"[Server] {linea}")
         try:
             with open(config.PENSAMIENTO_LOG, "a", encoding="utf-8") as f:
                 f.write(linea + "\n")
@@ -385,7 +376,7 @@ PENSADOR = Pensador()
 
 if __name__ == "__main__":
     # Auto-prueba (sin LLM: solo el parser y la veto).
-    print(_parsear_paso('{"herramienta": "buscar_archivos", "argumento": "dieta"}'))
-    print(_parsear_paso('{"concluir": "no hay nada", "artefacto": null}'))
-    print(_parsear_paso('{"silencio": "tema vacio"}'))
-    print(_parsear_paso("esto no es json"))
+    print(_parsear_paso('{"herramienta": "buscar_archivos", "argumento": "diet"}'))
+    print(_parsear_paso('{"concluir": "nothing found", "artefacto": null}'))
+    print(_parsear_paso('{"silencio": "empty topic"}'))
+    print(_parsear_paso("this is not json"))

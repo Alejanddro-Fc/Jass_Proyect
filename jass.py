@@ -329,7 +329,7 @@ def _ejecutar_con_seguridad(cerebro, herramientas: dict, nombre: str,
     try:
         veredicto = _verificar_paso(cerebro, nombre, argumento, resultado)
     except Exception as e:
-        print(f"[ojos] la verificación visual de '{nombre}' falló: {e}")
+        print(f"[Server] Visual verification of '{nombre}' failed: {e}")
         veredicto = "UNKNOWN"
     return resultado, veredicto
 
@@ -361,8 +361,8 @@ _CRITICO_SYSTEM = (
     "weak fuzzy matches; no exact-name hit; or it plainly does not answer "
     "the order. Reply with ONLY one line of JSON: "
     '{"satisfecho": true|false, "veredicto": "...", "nueva_descripcion": ""}'
-    " Rules: 'veredicto' is ONE blunt sentence in SPANISH, self-critical "
-    "(e.g. 'no creo que sea aqui', 'es sospechoso, buscaré mas'). If the "
+    " Rules: 'veredicto' is ONE blunt sentence in ENGLISH, self-critical "
+    "(e.g. 'I don't think it's here', 'it looks suspicious, I'll search more'). If the "
     "result truly answers the order: satisfecho=true and leave "
     "nueva_descripcion empty. If NOT: satisfecho=false and put in "
     "nueva_descripcion the REFINED argument for the tool 'buscar_archivos' "
@@ -389,7 +389,7 @@ def _autocritica_busqueda(cerebro, herramientas, memoria, orden: str,
                           primer_resultado: str) -> list[str]:
     """Ronda 24: Jass se auto-revisa tras 'buscar_archivos'. Devuelve la
     lista de resultados de las RE-BÚSQUEDAS (sin la primera). Cada veredicto
-    se imprime en consola como [pienso] ... y queda en memoria.json."""
+    se imprime en consola como [Server] ... y queda en memoria.json."""
     if not config.BUSQUEDA_REVISIONES_MAX:
         return []
     resultados: list[str] = []
@@ -402,12 +402,12 @@ def _autocritica_busqueda(cerebro, herramientas, memoria, orden: str,
                   "content": f"Orden del jefe: {orden}\n\n"
                              f"Resultado de buscar_archivos:\n{actual[:900]}"}])
         except Exception as e:
-            print(f"[pienso] no pude auto-revisar ({e})")
+            print(f"[Server] Could not self-review ({e})")
             break
         crit = _json_unico(raw) or {}
         veredicto = str(crit.get("veredicto", "")).strip()
         if veredicto:
-            print(f"[pienso] {veredicto}")
+            print(f"[Server] {veredicto}")
             memoria.agregar("assistant", f"Autocrítica: {veredicto}",
                             accion="autocrítica")
             if config.BUSQUEDA_HABLAR_PENSAMIENTO:
@@ -416,10 +416,10 @@ def _autocritica_busqueda(cerebro, herramientas, memoria, orden: str,
             break
         nueva = str(crit.get("nueva_descripcion", "") or "").strip()
         if not nueva or nueva.lower() in ("none", "null", "n/a"):
-            print("[pienso] dudo del resultado pero no tengo mejor búsqueda; me detengo.")
+            print("[Server] I doubt the result but have no better search; stopping.")
             break
-        print(f"[re-búsqueda] buscar_archivos(\"{nueva}\") "
-              f"[revisión {revision + 1}/{config.BUSQUEDA_REVISIONES_MAX}]")
+        print(f"[Server] Re-search: buscar_archivos(\"{nueva}\") "
+              f"(review {revision + 1}/{config.BUSQUEDA_REVISIONES_MAX})")
         nuevo, _v = _ejecutar_con_seguridad(cerebro, herramientas,
                                             "buscar_archivos", nueva)
         resultados.append(nuevo)
@@ -480,8 +480,8 @@ def _pedir_alternativa(cerebro, orden: str, nombre: str, argumento: str,
         if elegida in herr.construir_herramientas():
             return {"herramienta": elegida,
                     "argumento": str(data.get("argumento", ""))}
-        print(f"[fallback] '{elegida}' no está en el catálogo — "
-              f"alternativa rechazada (intento {intento + 1})")
+        print(f"[Server] '{elegida}' is not in the catalog — "
+              f"alternative rejected (attempt {intento + 1})")
     return None
 
 
@@ -524,7 +524,7 @@ def _verificar_paso(cerebro, nombre: str, argumento: str, resultado: str) -> str
         try:
             h = manos._main_window_handle(str(argumento).strip().lower())
             if h and manos._cubre_monitor(h) and manos._sin_barra_titulo(h):
-                print("[ojos] fullscreen confirmado por geometría + estilo (sin barra de título).")
+                print("[Server] Fullscreen confirmed by geometry + style (no title bar).")
                 return "OK"
         except Exception:
             pass
@@ -563,12 +563,12 @@ def _verificar_paso(cerebro, nombre: str, argumento: str, resultado: str) -> str
     # Las apps lentas (Spotify...) pueden no haber pintado su ventana aún:
     # un PROBLEM en apertura se contrasta con una segunda foto.
     if veredicto == "PROBLEM" and es_apertura:
-        print(f"[ojos] PROBLEM en '{nombre}' — segunda foto en "
-              f"{config.VERIFICAR_VISUAL_REINTENTO:.0f} s para confirmar...")
+        print(f"[Server] PROBLEM in '{nombre}' — second capture in "
+              f"{config.VERIFICAR_VISUAL_REINTENTO:.0f} s to confirm...")
         time.sleep(config.VERIFICAR_VISUAL_REINTENTO)
         veredicto = _una_foto()
         if veredicto in ("OK", "UNKNOWN"):
-            print("[ojos] La segunda foto no lo confirma — no detengo la secuencia.")
+            print("[Server] Second capture did not confirm it — continuing sequence.")
 
     return veredicto
 
@@ -580,16 +580,17 @@ def main():
 
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    print("=" * 50)
-    print("   J A S S   v2.5   -  mode", "KEYBOARD" if args.texto else "VOICE + KEYBOARD")
-    print("   Power down: say 'apágate' (or type 'exit')")
-    print("   Quiet mode: say 'silencio' / 'vete'  —  wake me with 'Jass'")
-    print("=" * 50)
+    print("=" * 45)
+    print(" JASS v2.5 - mode:", "KEYBOARD" if args.texto else "VOICE + KEYBOARD")
+    print(" Power down: say 'shut down' (or type 'exit')")
+    print(" Quiet mode: say 'be silent' / 'get out' - wake me with 'Jass'")
+    print(" Keyboard:   press [space] to type")
+    print("=" * 45)
 
     # Rutas: config crea las carpetas de trabajo al importarse. Si alguna falló
     # (permisos, disco, vault movido) se avisa aquí sin impedir el arranque.
     for error in config.DIRECTORIOS_ERRORES:
-        print(f"[config] no pude preparar la carpeta {error}")
+        print(f"[Server] Could not prepare folder {error}")
 
     # ── Arranque de módulos ────────────────────────────────────
     memoria = mem.Memoria()
@@ -602,14 +603,14 @@ def main():
     # Ronda 28: el anunciador de recordatorios vive en su propio hilo y avisa
     # por voz cuando algo vence — TAMBIÉN mientras el jefe juega (el aviso es
     # solo audio: no roba foco, ni mouse, ni teclado).
-    print(f"[recordatorios] {recordatorios.ANUNCIADOR.arrancar(memoria)}")
+    print(f"[Server] {recordatorios.ANUNCIADOR.arrancar(memoria)}")
 
     # Ronda 33: El Pensador — autonomía cognitiva. Un hilo daemon que piensa por
     # su cuenta (bucle ReAct: pensar -> herramienta -> mirar -> pensar), con una
     # sola entrada `pensar()`. Manos VETADAS; solo lectura y escritura de notas.
     # El executor entra por aquí para pasar por _ejecutar_con_seguridad (sin
     # import circular).
-    print(f"[pensador] "
+    print(f"[Server] "
           f"{pensador.PENSADOR.arrancar(cerebro, memoria, herramientas=herramientas, ejecutar=lambda n, a: _ejecutar_con_seguridad(cerebro, herramientas, n, a)[0])}")
 
     historial = []  # para darle continuidad natural a la conversación
@@ -639,7 +640,7 @@ def main():
                 # Ronda 27: no te entendí (o no hablaste) -> NO respondo y SIGO
                 # escuchando. Ya no cae al input() bloqueante que dormía el micro.
                 if en_silencio:
-                    print("[silencio] (escuchando por mi nombre...)")
+                    print("[Server] (Listening for my name...)")
                 continue
 
         if not orden:
@@ -658,7 +659,7 @@ def main():
                 # el PENSAMIENTO (PENSAMIENTO_EN_SILENCIO=True por defecto), así
                 # que con `True` esta llamada no detiene nada.
                 pensador.PENSADOR.silenciar(False)
-                print("[silencio] El jefe dijo mi nombre: vuelvo a escuchar.")
+                print("[Server] Boss said my name: listening again.")
                 memoria.agregar("assistant",
                                 "Volví del silencio (el jefe dijo mi nombre).",
                                 accion="despertó del silencio")
@@ -670,7 +671,7 @@ def main():
                     continue
             else:
                 # En silencio SOLO responde a su nombre: el resto se ignora.
-                print(f"[silencio] (ignorado; di 'Jass' para activarme): "
+                print(f"[Server] (Ignored; say 'Jass' to wake me): "
                       f"{orden!r}")
                 continue
 
@@ -687,7 +688,7 @@ def main():
             if config.SILENCIO_AVISAR:
                 voz.hablar("Very well, boss. I'll go quiet — call my name when "
                            "you need me.")
-            print("[silencio] activado: no responderé al micro hasta que digas "
+            print("[Server] Quiet mode on: I won't answer the mic until you say "
                   "'Jass'.")
             memoria.agregar("user", orden, accion="orden: guardar silencio")
             memoria.agregar("assistant",
@@ -704,7 +705,7 @@ def main():
             # Ronda 33: apagar también el pensador
             pensador.PENSADOR.detener()
             # Ronda 14 (nivel 3): guardar la sesión en el segundo cerebro
-            print(f"[segundo cerebro] {_guardar_resumen_sesion(memoria)}")
+            print(f"[Server] {_guardar_resumen_sesion(memoria)}")
             break
 
 
@@ -838,7 +839,7 @@ def main():
             respuesta = cerebro.pensar(system, historial)
         except Exception as e:
             respuesta_texto = f"Failed to reach the brain: {e}"
-            print(respuesta_texto)
+            print(f"[Server] {respuesta_texto}")
             voz.hablar("I couldn't reach my brain, boss. Check the network or the key.")
             # Ronda 15: hasta los fallos quedan anotados (registro completo)
             memoria.agregar("user", orden, accion="orden (cerebro caído)")
@@ -881,24 +882,24 @@ def main():
                 while True:
                     intento += 1
                     ya_probados.add((nombre, argumento))
-                    print(f"[herramienta] {nombre}({argumento}) [intento {intento}]")
+                    print(f"[Server] Tool {nombre}({argumento}) [attempt {intento}]")
                     resultado, veredicto = _ejecutar_con_seguridad(
                         cerebro, herramientas, nombre, argumento)
-                    print(f"[resultado] {str(resultado)[:300]}")
+                    print(f"[Server] Result: {str(resultado)[:300]}")
 
                     # Detectar fallos de la herramienta misma (ronda 22: señales
                     # fiables, no palabras sueltas dentro del texto)
                     fallo_herramienta = _parece_fallo(resultado)
 
                     if veredicto:
-                        print(f"[ojos] verificación de '{nombre}': {veredicto}")
+                        print(f"[Server] Verification of '{nombre}': {veredicto}")
 
                     # Ronda 10: algo interfirió → reintentar con el MISMO método
                     interferencia = fallo_herramienta or veredicto == "PROBLEM"
                     if interferencia and intento < config.REINTENTOS_MAX:
                         reintentos += 1
-                        print(f"[reintento] Algo interfirió con '{nombre}' — lo "
-                              f"reintento ({intento + 1}/{config.REINTENTOS_MAX})...")
+                        print(f"[Server] Something interfered with '{nombre}' — "
+                              f"retrying ({intento + 1}/{config.REINTENTOS_MAX})...")
                         # Ronda 15: el intento fallido también queda registrado
                         memoria.agregar(
                             "assistant",
@@ -925,7 +926,7 @@ def main():
                                 nombre, argumento = alt["herramienta"], alt["argumento"]
                                 intento = 0
                                 ya_probados.add((nombre, argumento))
-                                print(f"[alternativa] Cambio de método: {nombre}({argumento})")
+                                print(f"[Server] Method changed: {nombre}({argumento})")
                                 # Ronda 15: el cambio de método queda registrado
                                 memoria.agregar(
                                     "assistant",
@@ -935,8 +936,8 @@ def main():
                                 )
                             else:
                                 # Ronda 22: alternativa sin sentido
-                                print(f"[alternativa] DESCARTADA: {alt['herramienta']} "
-                                      f"no puede sustituir a {nombre_anterior_para_alt}.")
+                                print(f"[Server] DISCARDED: {alt['herramienta']} "
+                                      f"cannot replace {nombre_anterior_para_alt}.")
                                 alternativas_agotadas = True
                             time.sleep(config.REINTENTOS_ESPERA)
                             continue
@@ -982,7 +983,7 @@ def main():
                     break
 
                 # Ronda 24: si la orden era encontrar algo EN LOS ARCHIVOS,
-                # Jass se auto-revisa (solo consola, "[pienso] ...") y
+                # Jass se auto-revisa (solo consola, "[Server] ...") y
                 # re-busca con el resultado en mano. Los pensamientos NO se
                 # hablan (Aaron los quiere solo en la consola).
                 if nombre == "buscar_archivos" and not _parece_fallo(resultado):
@@ -1013,8 +1014,7 @@ def main():
             memoria.agregar("user", orden)
             memoria.agregar("assistant", texto)
 
-            print(f"\nJASS: {texto}")
-            voz.hablar(texto)
+            voz.hablar(texto)   # imprime '[JASS] "..."' y reproduce la voz
             historial.append({"role": "assistant", "content": texto})
 
         # ── 4. MANTENIMIENTO DE MEMORIA ────────────────────────
@@ -1025,7 +1025,7 @@ def main():
             if len(viejos) >= 10:
                 resumen_nuevo = cerebro.resumir("\n".join(viejos))
                 memoria.compactar_viejas(resumen_nuevo)
-                print("[memoria] Resumen compactado.")
+                print("[Server] Memory summary compacted.")
 
         # ── 5. AUTOSAVE DE SESIÓN (ronda 15, 25/09/26) ─────────
         # Cada AUTOSAVE_SESION_CADA órdenes, Jass sobrescribe en su
@@ -1035,7 +1035,7 @@ def main():
         turnos += 1
         if turnos % config.AUTOSAVE_SESION_CADA == 0:
             titulo_dia = f"Autosave sesión {time.strftime('%Y-%m-%d')}"
-            print(f"[segundo cerebro] {_guardar_resumen_sesion(memoria, titulo=titulo_dia)}")
+            print(f"[Server] {_guardar_resumen_sesion(memoria, titulo=titulo_dia)}")
 
 
 if __name__ == "__main__":
