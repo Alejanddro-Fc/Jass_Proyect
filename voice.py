@@ -241,7 +241,7 @@ def _hablar_sync(texto: str) -> str:
         return ""
     _limpiar_audios_antiguos(umbral_seg=10.0)
     partes = _dividir_por_puntos(texto)
-    if len(partes) <= 1:
+    if texto.count(".") <= 2 or len(partes) <= 1:
         ruta = _sintetizar_parte(texto)
         if ruta is None:
             return "I couldn't generate the voice."
