@@ -19,9 +19,11 @@ from Tools import rmnd as recordatorios
 
 
 from Tools.archivos import (
+    abrir_archivo as _abrir_archivo,
     buscar_archivos as _buscar_archivos,
     consultar_notas as _consultar_notas,
     guardar_nota as _guardar_nota,
+    leer_archivo as _leer_archivo,
 )
 
 
@@ -345,11 +347,26 @@ def construir_herramientas():
             "usual folders (Desktop, Documents, Downloads, Proyectos.py, "
             "vault). Supports name words, an exact phrase in quotes "
             "\"plan septiembre\", extension '.pdf' and 'texto:keyword' to "
-            "search inside text files. Returns ONLY paths that exist, best "
-            "first (max 10). NEVER invents paths — if nothing exists, it "
-            "says 'Nothing found...' honestly. This is the ONLY file-finder "
-            "to use when asked 'busca X en mis archivos'.",
+            "search inside text files. For a specific filename, pass it "
+            "literally. To search in a different root use "
+            "'en:C:\\ruta | nombre'. Returns ONLY paths that exist, best "
+            "first (max 10). NEVER invents paths - if nothing exists, it "
+            "says 'Nothing found...' honestly.",
             _buscar_archivos,
+        ),
+        "leer_archivo": (
+            "READ A LOCAL TEXT FILE: reads a file from disk and returns a "
+            "brief analysis (size, lines, words, headings) plus its content. "
+            "Argument: the full file path. Use after buscar_archivos to "
+            "actually read/analyze a file you found.",
+            _leer_archivo,
+        ),
+        "abrir_archivo": (
+            "OPEN A LOCAL FILE ON SCREEN: opens the file with the default "
+            "Windows app so the boss can see it. Argument: the full file "
+            "path. Use after finding/reading a file when the boss wants to "
+            "see it.",
+            _abrir_archivo,
         ),
         "recordar": (
             "SET A REMINDER / ADD TO THE AGENDA (Ronda 28): the boss asks you "
